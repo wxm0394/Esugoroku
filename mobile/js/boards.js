@@ -960,13 +960,13 @@ const kesshu = {
   startNodeId: 'iroha_shutsujin',
   goalNodeId: 'shukun_hosho_agari',
   goalRule: {
-    type: 'reach',
-    description: 'いろは順に駒を進め、格の送り指示（「ち」へ進む、「と」へ退く等）に従って「主君褒賞・大上り」へ先着した者が勝利',
+    type: 'exact-bounce',
+    description: 'いろは順に駒を進め、格の送り指示（「ち」へ進む、「と」へ退く等）に従って「主君褒賞・大上り」へ丁度止まりで先着した者が勝利（余り目は折り返し）',
   },
   allowSharedSquare: true,
   clashPush: 3,
   stealTokenOnDuel: true,
-  bounceBack: false,
+  bounceBack: true,
   requiredTokens: 3, // Used in legacy mode; historical mode ignores requiredTokens and allows direct goal entry
   historicalRequiredTokens: 0,
   maxTurns: 150,
@@ -1270,12 +1270,12 @@ const genji = {
   startNodeId: 'kiritsubo_start',
   goalNodeId: 'rokujoin_agari',
   goalRule: {
-    type: 'reach',
-    description: '第一帖「桐壺」より源氏物語の和歌と巻々を辿り、「源氏絵合・六条院上り」へ到達した者が勝利',
+    type: 'exact-bounce',
+    description: '第一帖「桐壺」より源氏物語の和歌と巻々を辿り、「源氏絵合・六条院上り」へ丁度止まりで到達した者が勝利（余り目は折り返し）',
   },
   allowSharedSquare: true,
   clashPush: 2,
-  bounceBack: false,
+  bounceBack: true,
   requiredTokens: 0,
   maxTurns: 150,
   nodes: genjiNodes,
@@ -1925,8 +1925,17 @@ export function createMatch(boardIndex, options = {}) {
   const tokens = Array(playerCount).fill(0);
   const skip = Array(playerCount).fill(0);
   const koma = Array.from({ length: playerCount }, (_, idx) => HISTORICAL_KOMA[idx % HISTORICAL_KOMA.length].id);
+  const dynamicBalance = options.dynamicBalance !== undefined ? Boolean(options.dynamicBalance) : true;
   const kashi = Array(playerCount).fill(5); // 5 sweet tokens (菓子) per player for Kitsune-ken mode
   const direction = Array.from({ length: playerCount }, (_, idx) => (ruleMode === 'kitsune' && idx % 2 === 1 ? -1 : 1));
+  const consecTobiStay = Array(playerCount).fill(0);
+  const consecGoalBounce = Array(playerCount).fill(0);
+  // First-player advantage compensation: non-first players start with 1 Hikyaku (飛脚札) card when dynamicBalance is active
+  const hikyakuCards = Array.from({ length: playerCount }, (_, idx) =>
+    dynamicBalance && ruleMode !== 'legacy' && idx > 0 ? 1 : 0
+  );
+  const pendingHikyakuDelta = Array(playerCount).fill(0);
+  const lastComebackPly = Array(playerCount).fill(-99);
 
   if (ruleMode === 'legacy' && customBuff) {
     const bonusPos = Math.max(0, Math.min(2, customBuff.startPosBonus | 0));
@@ -1962,8 +1971,19 @@ export function createMatch(boardIndex, options = {}) {
     koma,
     kashi,
     direction,
+    directionToggledPly: -1,
     kitsuneCount: 0,
     lastKitsuneResult: null,
+    humanKitsuneHistory: [],
+    dynamicBalance,
+    consecTobiStay,
+    consecGoalBounce,
+    hikyakuCards,
+    pendingHikyakuDelta,
+    lastComebackPly,
+    pityTriggerCount: 0,
+    comebackGrantCount: 0,
+    hikyakuUsedCount: 0,
     players: Array.from({ length: playerCount }, (_, idx) => ({
       index: idx,
       koma: koma[idx],

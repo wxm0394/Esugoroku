@@ -69,6 +69,10 @@ export const EVENT = Object.freeze({
   JUMP: 'jump',
   STAY: 'stay',
   TOBI_STAY: 'tobi_stay',
+  PITY_GUIDE: 'pity_guide',
+  PITY_GOAL: 'pity_goal',
+  COMEBACK_CARD: 'comeback_card',
+  HIKYAKU_NUDGE: 'hikyaku_nudge',
   LANDING_INSTRUCTION: 'landing_instruction',
   KITSUNE_KEN: 'kitsune_ken',
   DIRECTION_CHANGE: 'direction_change',
@@ -254,8 +258,19 @@ export function cloneState(state) {
     koma: padPlayerArray(state?.koma, pCount, i => HISTORICAL_KOMA[i % HISTORICAL_KOMA.length].id),
     kashi: padPlayerArray(state?.kashi, pCount, 5),
     direction: padPlayerArray(state?.direction, pCount, 1),
+    directionToggledPly: state?.directionToggledPly ?? -1,
     kitsuneCount: state?.kitsuneCount || 0,
     lastKitsuneResult: state?.lastKitsuneResult ? { ...state.lastKitsuneResult } : null,
+    humanKitsuneHistory: Array.isArray(state?.humanKitsuneHistory) ? [...state.humanKitsuneHistory] : [],
+    dynamicBalance: state?.dynamicBalance !== undefined ? Boolean(state.dynamicBalance) : true,
+    consecTobiStay: padPlayerArray(state?.consecTobiStay, pCount, 0),
+    consecGoalBounce: padPlayerArray(state?.consecGoalBounce, pCount, 0),
+    hikyakuCards: padPlayerArray(state?.hikyakuCards, pCount, 0),
+    pendingHikyakuDelta: padPlayerArray(state?.pendingHikyakuDelta, pCount, 0),
+    lastComebackPly: padPlayerArray(state?.lastComebackPly, pCount, -99),
+    pityTriggerCount: state?.pityTriggerCount || 0,
+    comebackGrantCount: state?.comebackGrantCount || 0,
+    hikyakuUsedCount: state?.hikyakuUsedCount || 0,
     pos: padPlayerArray(state?.pos, pCount, 0),
     tokens: padPlayerArray(state?.tokens, pCount, 0),
     skip: padPlayerArray(state?.skip, pCount, 0),
@@ -415,7 +430,7 @@ export function getNodeProgress(board, index) {
 /* Walk & Three Historical E-Sugoroku Movement Engines                 */
 /* ------------------------------------------------------------------ */
 
-function walk(board, start, steps, roll, player, branchGood, pauseOnBranch = false, initialDirection = 1) {
+function walk(board, start, steps, roll, player, branchGood, pauseOnBranch = false, initialDirection = 1, allowPityGoal = false) {
   let pos = start;
   let direction = initialDirection < 0 ? -1 : 1;
   let bounced = false;
@@ -442,6 +457,13 @@ function walk(board, start, steps, roll, player, branchGood, pauseOnBranch = fal
 
     if (pos === board.goal) {
       if (!exactBounce) break;
+      if (allowPityGoal) {
+        pushEvent(events, EVENT.PITY_GOAL, player, board.goal, board.goal, roll, {
+          remaining: steps - step,
+          reason: 'goal_bounce_mercy',
+        });
+        break;
+      }
       const prev = nodeAt(board, pos)?.prev;
       if (prev === undefined || prev === null || prev < 0) break;
       direction = -1;
@@ -504,10 +526,22 @@ function walk(board, start, steps, roll, player, branchGood, pauseOnBranch = fal
 export function resolveMawariMove(board, state, player, roll, options = {}) {
   const start = state.pos[player] | 0;
   const dir = state.ruleMode === 'kitsune' ? (state.direction?.[player] || 1) : 1;
-  const walked = walk(board, start, roll, roll, player, true, false, dir);
+  const steps = Math.max(1, Number.isInteger(options.effectiveSteps) ? options.effectiveSteps : roll);
+  const allowPityGoal = Boolean(state.dynamicBalance !== false && (state.consecGoalBounce?.[player] || 0) >= 3);
+  const walked = walk(board, start, steps, roll, player, true, false, dir, allowPityGoal);
   const events = [...walked.events];
+  if (state.consecGoalBounce) {
+    if (walked.bounced) {
+      state.consecGoalBounce[player] = (state.consecGoalBounce[player] || 0) + 1;
+    } else {
+      if (allowPityGoal && walked.pos === board.goal && walked.events.some(e => e.type === EVENT.PITY_GOAL)) {
+        state.pityTriggerCount = (state.pityTriggerCount || 0) + 1;
+      }
+      state.consecGoalBounce[player] = 0;
+    }
+  }
   pushEvent(events, EVENT.MOVE, player, start, walked.pos, roll, {
-    steps: roll,
+    steps,
     movementMode: ESR_MOVEMENT_MODE.MAWARI,
     direction: dir,
     path: walked.path,
@@ -536,38 +570,86 @@ export function resolveTobiMove(board, state, player, roll, options = {}) {
   const events = [];
   const dieDestinations = node?.dieDestinations || null;
 
-  if (dieDestinations && Object.prototype.hasOwnProperty.call(dieDestinations, roll)) {
-    const rawTarget = dieDestinations[roll];
+  let effectiveFace = roll;
+  if (Number.isInteger(options.effectiveSteps) && options.effectiveSteps !== roll) {
+    const candidateFace = Math.max(1, Math.min(6, options.effectiveSteps));
+    if (dieDestinations && dieDestinations[candidateFace] !== null && dieDestinations[candidateFace] !== undefined) {
+      effectiveFace = candidateFace;
+    }
+  }
+
+  if (dieDestinations && Object.prototype.hasOwnProperty.call(dieDestinations, effectiveFace)) {
+    let rawTarget = dieDestinations[effectiveFace];
+    let pityTriggered = false;
     if (rawTarget === null || rawTarget === undefined) {
-      pushEvent(events, EVENT.TOBI_STAY, player, start, start, roll, {
-        movementMode: ESR_MOVEMENT_MODE.TOBI,
-        reason: 'no_destination_for_roll',
-      });
-      pushEvent(events, EVENT.MOVE, player, start, start, roll, {
-        steps: 0,
-        movementMode: ESR_MOVEMENT_MODE.TOBI,
-        stayedByNullDestination: true,
-        path: [start],
-      });
-      return {
-        from: start,
-        pos: start,
-        path: [start],
-        events,
-        moved: false,
-        stayedByNullDestination: true,
-        pausedAtBranch: false,
-        remainingSteps: 0,
-      };
+      const consec = state.consecTobiStay?.[player] || 0;
+      if (state.dynamicBalance !== false && consec >= 2) {
+        // Transparent anti-frustration pity (厄払い・道案内): on 3rd consecutive empty roll, pick nearest valid destination
+        let bestFace = null;
+        let bestScore = -Infinity;
+        for (let d = 1; d <= 6; d++) {
+          const ref = dieDestinations[d];
+          if (ref === null || ref === undefined) continue;
+          const idx = resolveNodeRef(board, ref);
+          if (!Number.isInteger(idx)) continue;
+          const forwardBonus = idx > start ? 10 : 0;
+          const proximity = -Math.abs(d - effectiveFace);
+          const sc = forwardBonus + proximity;
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestFace = d;
+          }
+        }
+        if (bestFace !== null) {
+          rawTarget = dieDestinations[bestFace];
+          effectiveFace = bestFace;
+          pityTriggered = true;
+          if (state.consecTobiStay) state.consecTobiStay[player] = 0;
+          state.pityTriggerCount = (state.pityTriggerCount || 0) + 1;
+        }
+      }
+      if (!pityTriggered) {
+        if (state.consecTobiStay) state.consecTobiStay[player] = consec + 1;
+        pushEvent(events, EVENT.TOBI_STAY, player, start, start, roll, {
+          movementMode: ESR_MOVEMENT_MODE.TOBI,
+          reason: 'no_destination_for_roll',
+          consecutiveStays: consec + 1,
+        });
+        pushEvent(events, EVENT.MOVE, player, start, start, roll, {
+          steps: 0,
+          movementMode: ESR_MOVEMENT_MODE.TOBI,
+          stayedByNullDestination: true,
+          path: [start],
+        });
+        return {
+          from: start,
+          pos: start,
+          path: [start],
+          events,
+          moved: false,
+          stayedByNullDestination: true,
+          pausedAtBranch: false,
+          remainingSteps: 0,
+        };
+      }
+    } else if (state.consecTobiStay) {
+      state.consecTobiStay[player] = 0;
     }
 
     const resolved = resolveNodeRef(board, rawTarget);
     const targetIdx = Number.isInteger(resolved) ? clampNode(board, resolved) : start;
     const path = targetIdx === start ? [start] : [start, targetIdx];
+    if (pityTriggered) {
+      pushEvent(events, EVENT.PITY_GUIDE, player, start, targetIdx, roll, {
+        guidedFace: effectiveFace,
+        reason: 'consecutive_tobi_stay_mercy',
+      });
+    }
     pushEvent(events, EVENT.MOVE, player, start, targetIdx, roll, {
       steps: 1,
       movementMode: ESR_MOVEMENT_MODE.TOBI,
       dieTarget: rawTarget,
+      pityGuided: pityTriggered,
       path,
     });
     return {
@@ -597,11 +679,23 @@ export function resolveTobiMawariMove(board, state, player, roll, options = {}) 
   const branchGood = chosenRoute ? (chosenRoute === 'good') : (roll % 2 === 0);
   const pauseOnBranch = Boolean(options.pauseOnChoice && board.id === 'genji' && !chosenRoute);
   const dir = state.ruleMode === 'kitsune' ? (state.direction?.[player] || 1) : 1;
+  const steps = Math.max(1, Number.isInteger(options.effectiveSteps) ? options.effectiveSteps : roll);
+  const allowPityGoal = Boolean(state.dynamicBalance !== false && (state.consecGoalBounce?.[player] || 0) >= 3);
 
-  const walked = walk(board, start, roll, roll, player, branchGood, pauseOnBranch, dir);
+  const walked = walk(board, start, steps, roll, player, branchGood, pauseOnBranch, dir, allowPityGoal);
   const events = [...walked.events];
+  if (state.consecGoalBounce) {
+    if (walked.bounced) {
+      state.consecGoalBounce[player] = (state.consecGoalBounce[player] || 0) + 1;
+    } else {
+      if (allowPityGoal && walked.pos === board.goal && walked.events.some(e => e.type === EVENT.PITY_GOAL)) {
+        state.pityTriggerCount = (state.pityTriggerCount || 0) + 1;
+      }
+      state.consecGoalBounce[player] = 0;
+    }
+  }
   pushEvent(events, EVENT.MOVE, player, start, walked.pos, roll, {
-    steps: roll,
+    steps,
     movementMode: ESR_MOVEMENT_MODE.TOBI_MAWARI,
     branchGood,
     path: walked.path,
@@ -1415,6 +1509,26 @@ function finalizeTurnAdvance(board, state, player, startPos, roll, steps, events
   state.playerTurnCount[player] = (state.playerTurnCount[player] || 0) + 1;
 
   let won = state.winner >= 0;
+  // Transparent comeback Hikyaku card (飛脚札): trailing player (>= 25% behind leader) earns 1 nudge card (max 2, 6-ply cooldown)
+  if (!won && state.dynamicBalance !== false && isHistoricalMode(state) && state.hikyakuCards) {
+    const goalProg = Math.max(1, getNodeProgress(board, board.goal));
+    let leaderProg = 0;
+    for (let i = 0; i < pCount; i++) {
+      leaderProg = Math.max(leaderProg, getNodeProgress(board, state.pos[i]));
+    }
+    const myProg = getNodeProgress(board, state.pos[player]);
+    const threshold = Math.max(6, Math.ceil(goalProg * 0.25));
+    const lastGrant = state.lastComebackPly?.[player] ?? -99;
+    if (leaderProg - myProg >= threshold && (state.hikyakuCards[player] || 0) < 2 && (state.ply - lastGrant) >= 6) {
+      state.hikyakuCards[player] = (state.hikyakuCards[player] || 0) + 1;
+      if (state.lastComebackPly) state.lastComebackPly[player] = state.ply;
+      state.comebackGrantCount = (state.comebackGrantCount || 0) + 1;
+      pushEvent(events, EVENT.COMEBACK_CARD, player, state.pos[player], state.pos[player], roll, {
+        cards: state.hikyakuCards[player],
+        deficit: leaderProg - myProg,
+      });
+    }
+  }
   if (!won && state.ply >= (state.maxPly || board.maxTurns || 120)) {
     resolveMaxPlySettlement(board, state, events);
     won = true;
@@ -1629,6 +1743,7 @@ export function applyChoice(board, state, choice = {}) {
   if (choice.type === 'kitsune_direction' && next.ruleMode === 'kitsune') {
     const dir = choice.direction === -1 || choice.direction === 'backward' ? -1 : 1;
     next.direction[player] = dir;
+    next.directionToggledPly = next.ply ?? 0;
     pushEvent(events, EVENT.DIRECTION_CHANGE, player, next.pos[player], next.pos[player], 0, {
       direction: dir,
       label: dir > 0 ? '順回り' : '逆回り',
@@ -1637,11 +1752,28 @@ export function applyChoice(board, state, choice = {}) {
     return { ok: true, state: next, events, won: false };
   }
 
+  // 0a. Hikyaku (飛脚札) pre-roll nudge selection (+1 | -1 | 0)
+  if (choice.type === 'hikyaku_nudge') {
+    const rawDelta = Number(choice.delta) || 0;
+    const delta = rawDelta > 0 ? 1 : (rawDelta < 0 ? -1 : 0);
+    if (delta !== 0 && (next.hikyakuCards?.[player] || 0) <= 0) {
+      return { ok: false, reason: 'no_hikyaku_card', state: next, events: [], won: false };
+    }
+    if (next.pendingHikyakuDelta) {
+      next.pendingHikyakuDelta[player] = delta;
+    }
+    next.events = events;
+    return { ok: true, state: next, events, won: false };
+  }
+
   // 0b. Kitsune-ken hand choice ('fox' | 'shoya' | 'hunter')
   if (choice.type === 'kitsune_ken' || next.pendingChoice?.type === 'kitsune_ken') {
-    const hand = KITSUNE_KEN_HANDS.includes(choice.hand) ? choice.hand : 'fox';
+    const hand = KITSUNE_HAND_LIST.includes(choice.hand) ? choice.hand : 'fox';
     const pos = next.pendingChoice?.pos ?? next.pos[player];
     const roll = next.pendingChoice?.roll ?? next.lastRoll ?? 1;
+    if (player === (next.humanSide ?? 0)) {
+      next.humanKitsuneHistory = [...(next.humanKitsuneHistory || []), hand].slice(-6);
+    }
     next.pendingChoice = null;
     resolveKitsuneKenEncounter(board, next, player, pos, roll, events, {
       kitsuneHand: hand,
@@ -1897,14 +2029,32 @@ export function applyRoll(board, state, roll, options = {}) {
     if (next.ruleMode === 'kitsune' && (options.direction === 1 || options.direction === -1)) {
       next.direction[player] = options.direction;
     }
+    let effectiveSteps = roll;
+    const requestedDelta = Number.isInteger(options.hikyakuDelta)
+      ? options.hikyakuDelta
+      : (next.pendingHikyakuDelta?.[player] || 0);
+    if ((requestedDelta === 1 || requestedDelta === -1) && (next.hikyakuCards?.[player] || 0) > 0) {
+      next.hikyakuCards[player] -= 1;
+      if (next.pendingHikyakuDelta) next.pendingHikyakuDelta[player] = 0;
+      next.hikyakuUsedCount = (next.hikyakuUsedCount || 0) + 1;
+      effectiveSteps = Math.max(1, roll + requestedDelta);
+      pushEvent(events, EVENT.HIKYAKU_NUDGE, player, start, start, roll, {
+        delta: requestedDelta,
+        effectiveSteps,
+        remainingCards: next.hikyakuCards[player],
+      });
+    } else if (next.pendingHikyakuDelta) {
+      next.pendingHikyakuDelta[player] = 0;
+    }
+    const moveOpts = { ...options, effectiveSteps };
     const mode = getEffectiveMovementMode(board, next, start);
     let moveResult;
     if (mode === ESR_MOVEMENT_MODE.TOBI) {
-      moveResult = resolveTobiMove(board, next, player, roll, options);
+      moveResult = resolveTobiMove(board, next, player, roll, moveOpts);
     } else if (mode === ESR_MOVEMENT_MODE.TOBI_MAWARI) {
-      moveResult = resolveTobiMawariMove(board, next, player, roll, options);
+      moveResult = resolveTobiMawariMove(board, next, player, roll, moveOpts);
     } else {
-      moveResult = resolveMawariMove(board, next, player, roll, options);
+      moveResult = resolveMawariMove(board, next, player, roll, moveOpts);
     }
 
     next.pos[player] = moveResult.pos;
@@ -2289,8 +2439,19 @@ export function aiSelectAction(board, state, difficulty = state?.aiDifficulty ||
     const legal = getLegalChoices(board, state);
 
     if (pc.type === 'kitsune_ken') {
-      const idx = ((state.ply || 0) + ai) % KITSUNE_KEN_HANDS.length;
-      return { type: 'kitsune_ken', hand: KITSUNE_KEN_HANDS[idx] };
+      const hist = Array.isArray(state.humanKitsuneHistory) ? state.humanKitsuneHistory : [];
+      const rngWord = nextRngState(((state.rngState || 0x18570101) ^ ((state.ply || 0) * 2654435761) ^ (ai * 97)) >>> 0).uint32;
+      // Hard/Master AI reads repeated human hand habits while keeping fair unpredictability
+      if ((difficulty === 'hard' || difficulty === 'master') && hist.length >= 2) {
+        const last = hist[hist.length - 1];
+        const prev = hist[hist.length - 2];
+        if (last === prev && (rngWord % 100) < (difficulty === 'master' ? 70 : 55)) {
+          const counter = KITSUNE_HAND_LIST.find(h => KITSUNE_KEN_HANDS[h]?.beats === last) || 'fox';
+          return { type: 'kitsune_ken', hand: counter };
+        }
+      }
+      const idx = rngWord % KITSUNE_HAND_LIST.length;
+      return { type: 'kitsune_ken', hand: KITSUNE_HAND_LIST[idx] };
     }
 
     if ((difficulty === 'master' || difficulty === 'hard') && legal.length > 0) {
@@ -2358,11 +2519,74 @@ export function aiSelectAction(board, state, difficulty = state?.aiDifficulty ||
     }
   }
 
-  // In historical mode, AI simply rolls fairly (and chooses a literary branch at Suma #15 if standing on it)
+  // In historical / kitsune mode, AI rolls fairly, handles Kitsune direction strategy, and uses Hikyaku cards smartly
   if (isHistoricalMode(state)) {
     if (board.id === 'genji' && state.pos[ai] === 15 && !state.boardState.genji.routeChoice[ai]) {
       return { type: 'genji_branch', route: (state.ply % 2 === 0) ? 'good' : 'evil' };
     }
+
+    // Kitsune-ken bidirectional traversal strategy (fixes AI getting stuck at #0 with direction=-1)
+    if (state.ruleMode === 'kitsune' && state.directionToggledPly !== (state.ply ?? 0)) {
+      const curDir = state.direction?.[ai] || 1;
+      const myPos = state.pos[ai] | 0;
+      const distToGoal = Math.max(0, (board.goal ?? 24) - myPos);
+      let rivalBehind = false;
+      for (let i = 0; i < pCount; i++) {
+        if (i === ai) continue;
+        const gap = myPos - (state.pos[i] | 0);
+        if (gap >= 1 && gap <= 5) rivalBehind = true;
+      }
+      const myKashi = state.kashi?.[ai] ?? 5;
+      if (curDir < 0) {
+        // Never stay reversed near start or near goal; only stay reversed if intentionally hunting a rival behind
+        const shouldStayReversed = (difficulty === 'hard' || difficulty === 'master')
+          && myPos > 4 && distToGoal > 6 && rivalBehind && myKashi <= 4;
+        if (!shouldStayReversed) {
+          return { type: 'kitsune_direction', direction: 1 };
+        }
+      } else if ((difficulty === 'hard' || difficulty === 'master') && myPos > 5 && distToGoal > 7 && rivalBehind && myKashi <= 3) {
+        return { type: 'kitsune_direction', direction: -1 };
+      }
+    }
+
+    // Transparent Hikyaku (飛脚札) decision with dynamic rubber-band restraint
+    if (
+      state.dynamicBalance !== false &&
+      (state.hikyakuCards?.[ai] || 0) > 0 &&
+      (state.pendingHikyakuDelta?.[ai] || 0) === 0
+    ) {
+      const myProg = getNodeProgress(board, state.pos[ai]);
+      const goalProg = getNodeProgress(board, board.goal);
+      let leaderProg = 0;
+      for (let i = 0; i < pCount; i++) {
+        if (i !== ai) leaderProg = Math.max(leaderProg, getNodeProgress(board, state.pos[i]));
+      }
+      const deficit = leaderProg - myProg;
+      const distToGoal = goalProg - myProg;
+      // On easy/normal, AI holds back its Hikyaku card when comfortably ahead to keep matches dramatic
+      const restrain = (difficulty === 'easy' || difficulty === 'normal') && deficit <= -3 && distToGoal > 6;
+      if (!restrain && (deficit >= 3 || distToGoal <= 7)) {
+        const evalDelta = d => {
+          let total = 0;
+          for (let r = 1; r <= 6; r++) {
+            const sim = applyRoll(board, state, r, { pauseOnChoice: false, hikyakuDelta: d });
+            total += evaluateState(board, sim.state, ai);
+          }
+          return total / 6;
+        };
+        const baseScore = evalDelta(0);
+        const plusScore = evalDelta(1);
+        const minusScore = evalDelta(-1);
+        const margin = difficulty === 'master' ? 1.5 : difficulty === 'hard' ? 2.5 : 4.0;
+        if (plusScore >= minusScore && plusScore > baseScore + margin) {
+          return { type: 'hikyaku_nudge', delta: 1 };
+        }
+        if (minusScore > plusScore && minusScore > baseScore + margin) {
+          return { type: 'hikyaku_nudge', delta: -1 };
+        }
+      }
+    }
+
     return { type: 'roll' };
   }
 

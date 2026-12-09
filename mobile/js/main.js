@@ -761,9 +761,18 @@ function syncHudDOM() {
         if (strikeMain) strikeMain.textContent = curDir > 0 ? '🔄 進路: 順回り' : '🔄 進路: 逆回り';
         strikeSub.textContent = 'クリックで順回り・逆回りを切替';
       } else if (rMode === 'historical') {
-        strikeBtn.disabled = true;
-        if (strikeMain) strikeMain.textContent = `📜 ${board.styleLabel}`;
-        strikeSub.textContent = '同格共存・図格指示に従う';
+        const cards = G.match.hikyakuCards?.[activeSide] || 0;
+        const delta = G.match.pendingHikyakuDelta?.[activeSide] || 0;
+        const canNudge = G.screen === 'PLAYING' && G.phase === 'ROLL' && isSideControlledByHuman(activeSide) && cards > 0;
+        strikeBtn.disabled = !canNudge;
+        if (cards > 0) {
+          const deltaLabel = delta > 0 ? '早駕籠 +1歩' : (delta < 0 ? '一服 -1歩' : '未使用');
+          if (strikeMain) strikeMain.textContent = `🎴 飛脚札×${cards}（${deltaLabel}）`;
+          strikeSub.textContent = 'クリックで +1 / -1 歩数微調整を切替';
+        } else {
+          if (strikeMain) strikeMain.textContent = `📜 ${board.styleLabel}`;
+          strikeSub.textContent = '同格共存・飛脚札 0枚';
+        }
       } else {
         const oppSide = 1 - activeSide;
         const cd = G.match.strikeCooldown?.[activeSide] || 0;
@@ -1190,7 +1199,27 @@ function handleEvents(result, roll) {
       showToast(`⚡ 名物跳び！ ${board.nodes[ev.from]?.title || ''} → ${board.nodes[ev.to]?.title || ''}`, `出目 ${roll} の跳躍効果`);
     } else if (ev.type === 'bounce') {
       audio.bounce(1.2);
-      showToast('↩️ 上りを超過 ─ 点点一致のため折り返し', 'ぴったり止まると大上り達成');
+      showToast('↩️ 上りを超過 ─ 丁度止まりのため折り返し', 'ぴったり止まると大上り達成（3連続折り返し後は緩和）');
+    } else if (ev.type === 'pity_guide') {
+      audio.jump();
+      showStamp('道案内', '厄払い・進路開通');
+      showToast(
+        `🏮 厄払い発動！連続空目を救済し、出目${ev.guidedFace}の行先「${board.nodes[ev.to]?.title || `#${ev.to}`}」へ進みます`,
+        '飛び双六・連続停留防止（透明保底規則）',
+      );
+    } else if (ev.type === 'pity_goal') {
+      audio.token();
+      showStamp('京が見えた', '上り許容');
+      showToast('🏯 3連続折り返し後の救済発動！そのまま大上り達成！', '丁度止まり緩和規則');
+    } else if (ev.type === 'comeback_card') {
+      audio.token();
+      const who = HISTORICAL_KOMA[(ev.player ?? 0) % HISTORICAL_KOMA.length]?.name || '旅人';
+      showToast(`🎴 ${who}が茶屋で「飛脚札」を1枚獲得（所持${ev.cards}枚）`, '次回投骰前に +1 / -1 歩の微調整が可能');
+    } else if (ev.type === 'hikyaku_nudge') {
+      audio.select();
+      const sign = ev.delta > 0 ? '+1' : '-1';
+      showStamp('飛脚札', `${sign}歩 微調整`);
+      showToast(`🎴 飛脚札発動！出目 ${ev.roll} → 実歩数 ${ev.effectiveSteps}（${sign}歩）`, `残り飛脚札 ${ev.remainingCards} 枚`);
     } else if (ev.type === 'token') {
       audio.token();
       showStamp('名所印', ev.label || '印');
@@ -1864,6 +1893,22 @@ function update(dt) {
           G.match = br.state;
           syncHudDOM();
         }
+      } else if (action.type === 'kitsune_direction') {
+        const dr = EsugorokuCore.applyChoice(board, G.match, { ...action, player: ai });
+        if (dr.ok) {
+          G.match = dr.state;
+          showToast(
+            `🦊 同行者が進路を「${action.direction > 0 ? '順回り' : '逆回り'}」に切り替えました`,
+            'しん工夫けん双六・双方向移動',
+          );
+          syncHudDOM();
+        }
+      } else if (action.type === 'hikyaku_nudge') {
+        const hk = EsugorokuCore.applyChoice(board, G.match, { ...action, player: ai });
+        if (hk.ok) {
+          G.match = hk.state;
+          syncHudDOM();
+        }
       }
 
       // Fair random die throw — AI NEVER picks dice faces!
@@ -1924,6 +1969,28 @@ function triggerTacticalStrike() {
         `🦊 進路を「${nextDir > 0 ? '順回り（上り方向）' : '逆回り（振出方向）'}」に切り替えました`,
         '安政四年『しん工夫けん双六』の双方向移動規則',
       );
+      syncHudDOM();
+      return true;
+    }
+    return false;
+  }
+
+  // In Historical mode, #btn-strike cycles Hikyaku (飛脚札) pre-roll nudge: 0 -> +1 -> -1 -> 0
+  if ((G.match.ruleMode || G.ruleMode) === 'historical') {
+    const cards = G.match.hikyakuCards?.[actor] || 0;
+    if (cards <= 0) return false;
+    const cur = G.match.pendingHikyakuDelta?.[actor] || 0;
+    const nextDelta = cur === 0 ? 1 : (cur === 1 ? -1 : 0);
+    const res = EsugorokuCore.applyChoice(board, G.match, {
+      type: 'hikyaku_nudge',
+      player: actor,
+      delta: nextDelta,
+    });
+    if (res.ok) {
+      G.match = res.state;
+      audio.select();
+      const label = nextDelta > 0 ? '早駕籠 +1歩' : (nextDelta < 0 ? '茶屋一服 -1歩' : '使用解除');
+      showStamp('飛脚札', label);
       syncHudDOM();
       return true;
     }
