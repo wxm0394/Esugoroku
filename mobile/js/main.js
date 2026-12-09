@@ -12,7 +12,7 @@ import {
 import {
   BOARDS, UKIYOE_CARDS, CHARMS, CHARM_BY_ID, ACHIEVEMENTS,
   HISTORICAL_KOMA, KITSUNE_KEN_META,
-  getCardById, sanitizeCharmLoadout, setTokaidoRouteScale,
+  getCardById, sanitizeCharmLoadout, setTokaidoRouteScale, setIrohaRouteScale, setGenjiRouteScale,
 } from './boards.js';
 import { EsugorokuCore, computeDieTargetEulerYXZ, evaluateDieTopFaceYXZ } from './core.js';
 import { invalidateScene } from './board_renderer.js';
@@ -514,8 +514,22 @@ function syncHudDOM() {
   }
   const scaleBtn = document.getElementById('btn-tokaido-scale');
   if (scaleBtn) {
-    const curScale = BOARDS[0]?.tokaidoScale || G.tokaidoScale || 'compact';
-    scaleBtn.textContent = curScale === 'full53' ? '🗾 東海道: 53次完本(55格)' : '🗾 東海道: 25格略式';
+    if (G.boardIdx === 0) {
+      const curScale = BOARDS[0]?.routeScale || G.tokaidoScale || 'compact';
+      scaleBtn.disabled = false;
+      scaleBtn.textContent = curScale === 'full53' ? '🗾 東海道: 53次完本(55格)' : '🗾 東海道: 25格略式';
+    } else if (G.boardIdx === 2) {
+      const curScale = BOARDS[2]?.routeScale || G.irohaScale || 'compact';
+      scaleBtn.disabled = false;
+      scaleBtn.textContent = curScale === 'full48' ? '⚔️ 伊呂波: 完本(48格)' : '⚔️ 伊呂波: 24格略式';
+    } else if (G.boardIdx === 3) {
+      const curScale = BOARDS[3]?.routeScale || G.genjiScale || 'compact';
+      scaleBtn.disabled = false;
+      scaleBtn.textContent = curScale === 'full54' ? '🌸 源氏: 五十四帖完本(54格)' : '🌸 源氏: 27格略式';
+    } else {
+      scaleBtn.disabled = true;
+      scaleBtn.textContent = '👹 百種怪談: 原図25格';
+    }
   }
 
   // Sync AI difficulty select in topbar
@@ -761,9 +775,18 @@ function syncHudDOM() {
         if (strikeMain) strikeMain.textContent = curDir > 0 ? '🔄 進路: 順回り' : '🔄 進路: 逆回り';
         strikeSub.textContent = 'クリックで順回り・逆回りを切替';
       } else if (rMode === 'historical') {
-        strikeBtn.disabled = true;
-        if (strikeMain) strikeMain.textContent = `📜 ${board.styleLabel}`;
-        strikeSub.textContent = '同格共存・図格指示に従う';
+        const cards = G.match.hikyakuCards?.[activeSide] || 0;
+        const delta = G.match.pendingHikyakuDelta?.[activeSide] || 0;
+        const canNudge = G.screen === 'PLAYING' && G.phase === 'ROLL' && isSideControlledByHuman(activeSide) && cards > 0;
+        strikeBtn.disabled = !canNudge;
+        if (cards > 0) {
+          const deltaLabel = delta > 0 ? '早駕籠 +1歩' : (delta < 0 ? '一服 -1歩' : '未使用');
+          if (strikeMain) strikeMain.textContent = `🎴 飛脚札×${cards}（${deltaLabel}）`;
+          strikeSub.textContent = 'クリックで +1 / -1 歩数微調整を切替';
+        } else {
+          if (strikeMain) strikeMain.textContent = `📜 ${board.styleLabel}`;
+          strikeSub.textContent = '同格共存・飛脚札 0枚';
+        }
       } else {
         const oppSide = 1 - activeSide;
         const cd = G.match.strikeCooldown?.[activeSide] || 0;
@@ -1190,7 +1213,27 @@ function handleEvents(result, roll) {
       showToast(`⚡ 名物跳び！ ${board.nodes[ev.from]?.title || ''} → ${board.nodes[ev.to]?.title || ''}`, `出目 ${roll} の跳躍効果`);
     } else if (ev.type === 'bounce') {
       audio.bounce(1.2);
-      showToast('↩️ 上りを超過 ─ 点点一致のため折り返し', 'ぴったり止まると大上り達成');
+      showToast('↩️ 上りを超過 ─ 丁度止まりのため折り返し', 'ぴったり止まると大上り達成（3連続折り返し後は緩和）');
+    } else if (ev.type === 'pity_guide') {
+      audio.jump();
+      showStamp('道案内', '厄払い・進路開通');
+      showToast(
+        `🏮 厄払い発動！連続空目を救済し、出目${ev.guidedFace}の行先「${board.nodes[ev.to]?.title || `#${ev.to}`}」へ進みます`,
+        '飛び双六・連続停留防止（透明保底規則）',
+      );
+    } else if (ev.type === 'pity_goal') {
+      audio.token();
+      showStamp('京が見えた', '上り許容');
+      showToast('🏯 3連続折り返し後の救済発動！そのまま大上り達成！', '丁度止まり緩和規則');
+    } else if (ev.type === 'comeback_card') {
+      audio.token();
+      const who = HISTORICAL_KOMA[(ev.player ?? 0) % HISTORICAL_KOMA.length]?.name || '旅人';
+      showToast(`🎴 ${who}が茶屋で「飛脚札」を1枚獲得（所持${ev.cards}枚）`, '次回投骰前に +1 / -1 歩の微調整が可能');
+    } else if (ev.type === 'hikyaku_nudge') {
+      audio.select();
+      const sign = ev.delta > 0 ? '+1' : '-1';
+      showStamp('飛脚札', `${sign}歩 微調整`);
+      showToast(`🎴 飛脚札発動！出目 ${ev.roll} → 実歩数 ${ev.effectiveSteps}（${sign}歩）`, `残り飛脚札 ${ev.remainingCards} 枚`);
     } else if (ev.type === 'token') {
       audio.token();
       showStamp('名所印', ev.label || '印');
@@ -1864,6 +1907,22 @@ function update(dt) {
           G.match = br.state;
           syncHudDOM();
         }
+      } else if (action.type === 'kitsune_direction') {
+        const dr = EsugorokuCore.applyChoice(board, G.match, { ...action, player: ai });
+        if (dr.ok) {
+          G.match = dr.state;
+          showToast(
+            `🦊 同行者が進路を「${action.direction > 0 ? '順回り' : '逆回り'}」に切り替えました`,
+            'しん工夫けん双六・双方向移動',
+          );
+          syncHudDOM();
+        }
+      } else if (action.type === 'hikyaku_nudge') {
+        const hk = EsugorokuCore.applyChoice(board, G.match, { ...action, player: ai });
+        if (hk.ok) {
+          G.match = hk.state;
+          syncHudDOM();
+        }
       }
 
       // Fair random die throw — AI NEVER picks dice faces!
@@ -1930,6 +1989,28 @@ function triggerTacticalStrike() {
     return false;
   }
 
+  // In Historical mode, #btn-strike cycles Hikyaku (飛脚札) pre-roll nudge: 0 -> +1 -> -1 -> 0
+  if ((G.match.ruleMode || G.ruleMode) === 'historical') {
+    const cards = G.match.hikyakuCards?.[actor] || 0;
+    if (cards <= 0) return false;
+    const cur = G.match.pendingHikyakuDelta?.[actor] || 0;
+    const nextDelta = cur === 0 ? 1 : (cur === 1 ? -1 : 0);
+    const res = EsugorokuCore.applyChoice(board, G.match, {
+      type: 'hikyaku_nudge',
+      player: actor,
+      delta: nextDelta,
+    });
+    if (res.ok) {
+      G.match = res.state;
+      audio.select();
+      const label = nextDelta > 0 ? '早駕籠 +1歩' : (nextDelta < 0 ? '茶屋一服 -1歩' : '使用解除');
+      showStamp('飛脚札', label);
+      syncHudDOM();
+      return true;
+    }
+    return false;
+  }
+
   const res = EsugorokuCore.applyTacticalStrike(board, G.match, actor);
   if (!res.ok) return false;
   G.match = res.state;
@@ -1968,12 +2049,20 @@ function setupDOMControls() {
     audio.paper();
   });
 
-  // Tokaido Route Scale Toggle ('compact' 25 nodes vs 'full53' 55 nodes)
+  // Board Route Scale Toggle (Tokaido 25/55, Iroha 24/48, Genji 27/54)
   const scaleBtn = document.getElementById('btn-tokaido-scale');
   scaleBtn?.addEventListener('click', () => {
     unlockAudioOnce();
-    const nextScale = (BOARDS[0]?.tokaidoScale || G.tokaidoScale) === 'full53' ? 'compact' : 'full53';
-    window.__ESR__.setTokaidoScale(nextScale);
+    if (G.boardIdx === 0) {
+      const nextScale = (BOARDS[0]?.routeScale || G.tokaidoScale) === 'full53' ? 'compact' : 'full53';
+      window.__ESR__.setTokaidoScale(nextScale);
+    } else if (G.boardIdx === 2) {
+      const nextScale = (BOARDS[2]?.routeScale || G.irohaScale) === 'full48' ? 'compact' : 'full48';
+      window.__ESR__.setIrohaScale(nextScale);
+    } else if (G.boardIdx === 3) {
+      const nextScale = (BOARDS[3]?.routeScale || G.genjiScale) === 'full54' ? 'compact' : 'full54';
+      window.__ESR__.setGenjiScale(nextScale);
+    }
     audio.paper();
   });
 
@@ -2575,6 +2664,32 @@ window.__ESR__ = {
       resetMatchState();
       invalidateScene();
       if (tabletop) tabletop.buildBoard(0);
+      statusForTurn();
+      syncHudDOM();
+    }
+    return snapshot();
+  },
+  setIrohaScale(scaleMode) {
+    const mode = scaleMode === 'full48' ? 'full48' : 'compact';
+    G.irohaScale = mode;
+    setIrohaRouteScale(mode);
+    if (G.boardIdx === 2) {
+      resetMatchState();
+      invalidateScene();
+      if (tabletop) tabletop.buildBoard(2);
+      statusForTurn();
+      syncHudDOM();
+    }
+    return snapshot();
+  },
+  setGenjiScale(scaleMode) {
+    const mode = scaleMode === 'full54' ? 'full54' : 'compact';
+    G.genjiScale = mode;
+    setGenjiRouteScale(mode);
+    if (G.boardIdx === 3) {
+      resetMatchState();
+      invalidateScene();
+      if (tabletop) tabletop.buildBoard(3);
       statusForTurn();
       syncHudDOM();
     }

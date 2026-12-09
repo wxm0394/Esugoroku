@@ -235,6 +235,8 @@ export const G = {
   ruleMode: 'historical', // 'historical' | 'kitsune' | 'legacy'
   playerCount: 2,         // 2..4
   tokaidoScale: 'compact', // 'compact' (25 nodes) | 'full53' (55 nodes)
+  irohaScale: 'compact',   // 'compact' (24 nodes) | 'full48' (48 nodes)
+  genjiScale: 'compact',   // 'compact' (27 nodes) | 'full54' (54 nodes)
   mode: saved.mode,
   aiDifficulty: saved.aiDifficulty,
   customHandCard: saved.customHandCard,

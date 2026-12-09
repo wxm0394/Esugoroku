@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   BOARDS, UKIYOE_CARDS, CHARMS, CHARM_BY_ID, ACHIEVEMENTS,
   MAX_EQUIPPED_CHARMS, sanitizeCharmLoadout, createMatch, getBoard,
-  setTokaidoRouteScale, TOKAIDO_53_FULL_NODES, TOKAIDO_COMPACT_NODES,
+  setTokaidoRouteScale, setIrohaRouteScale, setGenjiRouteScale, TOKAIDO_53_FULL_NODES, TOKAIDO_COMPACT_NODES, IROHA_48_FULL_NODES, GENJI_54_FULL_NODES,
   HISTORICAL_KOMA, KITSUNE_KEN_HANDS, resolveNodeRef,
 } from '../mobile/js/boards.js';
 import {
@@ -1271,6 +1271,142 @@ test('runHistoricalSimulation runs 1,000 automated matches (250 per volume) with
     assert.equal(bReport.completionRate, 1);
     assert.ok(bReport.avgPly >= 4 && bReport.avgPly <= 140, `${board.id} avgPly=${bReport.avgPly}`);
   }
+});
+
+
+group('Kitsune-ken AI Bug Fixes & Transparent Dynamic Balance (V2.1)');
+test('Kitsune-ken interactive choice (pauseOnChoice=true) and AI hand selection resolve without TypeError', () => {
+  const board = getBoard(0);
+  let m = createMatch(0, { ruleMode: 'kitsune', playerCount: 2 });
+  m.pos[0] = 1;
+  m.pos[1] = 3;
+  const paused = applyNext(board, m, 2, { pauseOnChoice: true });
+  assert.equal(paused.state.pendingChoice?.type, 'kitsune_ken');
+
+  const aiAct = EsugorokuCore.aiSelectAction(board, paused.state, 'master');
+  assert.equal(aiAct.type, 'kitsune_ken');
+  assert.ok(['fox', 'shoya', 'hunter'].includes(aiAct.hand), `Expected valid kitsune hand, got ${aiAct.hand}`);
+
+  const resolved = EsugorokuCore.applyChoice(board, paused.state, { type: 'kitsune_ken', hand: 'fox', opponentHand: 'shoya' });
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.state.kitsuneCount, 1);
+  assert.equal(resolved.state.kashi[0], 6);
+  assert.equal(resolved.state.kashi[1], 4);
+});
+
+test('Kitsune-ken AI switches out of reverse direction at #0 and achieves balanced PvE outcomes', () => {
+  const board = getBoard(0);
+  let m = createMatch(0, { ruleMode: 'kitsune', playerCount: 2 });
+  m.turn = 1; // P1 starts at #0 with direction=-1
+  const act = EsugorokuCore.aiSelectAction(board, m, 'normal');
+  assert.equal(act.type, 'kitsune_direction');
+  assert.equal(act.direction, 1);
+
+  const wins = [0, 0];
+  for (let g = 0; g < 60; g++) {
+    const rng = createSeededRng((0x20261209 + g * 2654435761) >>> 0);
+    let st = createMatch(0, { ruleMode: 'kitsune', playerCount: 2, rng });
+    st.rng = rng;
+    let guard = 0;
+    while ((st.winner ?? -1) < 0 && guard < 200) {
+      guard++;
+      const a = EsugorokuCore.aiSelectAction(board, st, 'hard');
+      const r = a.type === 'roll'
+        ? EsugorokuCore.applyRoll(board, st, rollDie(rng), { pauseOnChoice: true })
+        : EsugorokuCore.applyChoice(board, st, a);
+      st = r.state;
+      st.rng = rng;
+    }
+    assert.ok(st.winner === 0 || st.winner === 1);
+    wins[st.winner]++;
+  }
+  assert.ok(wins[0] >= 15 && wins[1] >= 15, `Expected balanced Kitsune PvE wins, got ${wins.join('/')}`);
+});
+
+test('Yokai tobi board triggers transparent pity_guide on 3rd consecutive empty roll (TOBI_STAY)', () => {
+  const board = getBoard(1);
+  // Find a node with at least one null dieDestination and one non-null destination
+  const nullNode = board.nodes.find(n => n.dieDestinations && Object.values(n.dieDestinations).some(v => v === null) && Object.values(n.dieDestinations).some(v => v !== null));
+  assert.ok(nullNode, 'Expected a Yokai node with a null die destination');
+  const nullRoll = Number(Object.entries(nullNode.dieDestinations).find(([, v]) => v === null)[0]);
+
+  let m = createMatch(1, { playerCount: 2, dynamicBalance: true });
+  m.pos[0] = nullNode.id;
+  m.consecTobiStay[0] = 2; // already had 2 consecutive stays
+  const res = applyNext(board, m, nullRoll);
+  assert.ok(findEvent(res.events, 'pity_guide'), 'Expected pity_guide event on 3rd consecutive empty roll');
+  assert.notEqual(res.state.pos[0], nullNode.id);
+  assert.equal(res.state.consecTobiStay[0], 0);
+});
+
+test('Exact-bounce goal triggers pity_goal mercy after 3 consecutive overshoots', () => {
+  const board = getBoard(0);
+  let m = createMatch(0, { playerCount: 2, dynamicBalance: true });
+  m.pos[0] = board.goal - 1;
+  m.consecGoalBounce[0] = 3;
+  const res = applyNext(board, m, 4); // would normally overshoot & bounce
+  assert.equal(res.won, true);
+  assert.equal(res.state.pos[0], board.goal);
+  assert.ok(findEvent(res.events, 'pity_goal'));
+});
+
+test('Trailing player receives comeback Hikyaku (飛脚札) card and can apply +1/-1 step nudge', () => {
+  const board = getBoard(0);
+  let m = createMatch(0, { playerCount: 2, dynamicBalance: true });
+  // P1 starts with 1 Hikyaku card as first-player compensation
+  assert.equal(m.hikyakuCards[0], 0);
+  assert.equal(m.hikyakuCards[1], 1);
+
+  // Put P0 far behind P1 so P0 earns a comeback card after moving
+  m.pos[0] = 1;
+  m.pos[1] = 15;
+  const r1 = applyNext(board, m, 1);
+  assert.ok(findEvent(r1.events, 'comeback_card'), 'Trailing player should earn comeback Hikyaku card');
+  assert.equal(r1.state.hikyakuCards[0], 1);
+
+  // Queue +1 Hikyaku nudge and roll 2 -> moves 3 steps (from #2 to #5)
+  let m2 = createMatch(0, { playerCount: 2, dynamicBalance: true });
+  m2.hikyakuCards[0] = 1;
+  m2.pos[0] = 1;
+  const q = EsugorokuCore.applyChoice(board, m2, { type: 'hikyaku_nudge', player: 0, delta: 1 });
+  assert.equal(q.ok, true);
+  assert.equal(q.state.pendingHikyakuDelta[0], 1);
+  const r2 = applyNext(board, q.state, 2);
+  assert.ok(findEvent(r2.events, 'hikyaku_nudge'));
+  assert.equal(r2.state.hikyakuCards[0], 0);
+  assert.equal(r2.state.pos[0], 4); // #1 + 3 = #4 (tsurumi, rest)
+});
+
+
+test('Iroha full48 switch loads all 48 nodes (いろは47文字 + 京大上り) with 100% graph reachability', () => {
+  const fullIroha = setIrohaRouteScale('full48');
+  assert.equal(fullIroha.nodes.length, 48);
+  assert.equal(fullIroha.goal, 47);
+  assert.equal(fullIroha.nodes[0].iroha, 'い');
+  assert.equal(fullIroha.nodes[46].iroha, 'す');
+  assert.equal(fullIroha.nodes[47].iroha, '京');
+  const rep = EsugorokuCore.verifyBoardReachability(fullIroha, 'historical');
+  assert.equal(rep.ok, true, `Iroha full48 deadEnds=${JSON.stringify(rep.deadEnds)}`);
+  assert.equal(rep.reachableFromStart, 48);
+  assert.equal(rep.canReachGoalCount, 48);
+  setIrohaRouteScale('compact');
+  assert.equal(getBoard(2).nodes.length, 24);
+});
+
+test('Genji full54 switch loads all 54 canonical chapters (桐壺〜夢浮橋) with Sekiya #15 branch and 100% reachability', () => {
+  const fullGenji = setGenjiRouteScale('full54');
+  assert.equal(fullGenji.nodes.length, 54);
+  assert.equal(fullGenji.goal, 53);
+  assert.equal(fullGenji.nodes[0].title, '桐壺');
+  assert.equal(fullGenji.nodes[15].title, '関屋');
+  assert.deepEqual(fullGenji.nodes[15].next, [16, 30]);
+  assert.ok(fullGenji.nodes[53].title.includes('夢浮橋'));
+  const rep = EsugorokuCore.verifyBoardReachability(fullGenji, 'historical');
+  assert.equal(rep.ok, true, `Genji full54 deadEnds=${JSON.stringify(rep.deadEnds)}`);
+  assert.equal(rep.reachableFromStart, 54);
+  assert.equal(rep.canReachGoalCount, 54);
+  setGenjiRouteScale('compact');
+  assert.equal(getBoard(3).nodes.length, 27);
 });
 
 console.log(`\n${passed} tests passed, ${failures.length} failed.`);
