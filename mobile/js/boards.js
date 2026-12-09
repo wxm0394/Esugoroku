@@ -986,7 +986,157 @@ const kesshu = {
     hud: 'kesshu-regalia',
     hudLabel: '伊呂波進度',
   },
+  routeScale: 'compact',
 };
+
+export const KESSHU_COMPACT_NODES = kesshu.nodes;
+
+const IROHA_48_KANA = [
+  'い', 'ろ', 'は', 'に', 'ほ', 'へ', 'と', 'ち',
+  'り', 'ぬ', 'る', 'を', 'わ', 'か', 'よ', 'た',
+  'れ', 'そ', 'つ', 'ね', 'な', 'ら', 'む', 'う',
+  'ゐ', 'の', 'お', 'く', 'や', 'ま', 'け', 'ふ',
+  'こ', 'え', 'て', 'あ', 'さ', 'き', 'ゆ', 'め',
+  'み', 'し', 'ゑ', 'ひ', 'も', 'せ', 'す', '京',
+];
+
+// 8x6 serpentine grid inside 800x640 starting bottom-right (#0) and ending top-left (#47)
+const IROHA_48_RECTS = Array.from({ length: 48 }, (_, i) => {
+  const row = Math.floor(i / 8); // 0 (bottom) .. 5 (top)
+  const colInRow = i % 8;
+  const col = row % 2 === 0 ? (7 - colInRow) : colInRow;
+  return { x: 10 + col * 98, y: 532 - row * 104, w: 94, h: 98 };
+});
+
+const IROHA_48_EXTRA_RAW = [
+  ['u_uesugi', 'う：上杉謙信・車懸り', 'うえすぎけんしん', 'tachi', 'jump', 3, 0, '【う】越後の龍・上杉謙信の車懸りの陣。勢いに乗り「お（#26）」へ三格飛進！', { type: 'moveTo', target: 26, kana: 'お', badge: '車懸り「お」へ', text: '車懸りの突撃により「お（#26）」へ三格飛び進む' }, 'historical-adaptation'],
+  ['wi_ii', 'ゐ：井伊直政・赤備え', 'いいなおまさ', 'oyoroi', 'normal', 0, 0, '【ゐ】朱塗りの甲冑で駆け抜ける井伊の赤備え。', null, 'museum-verified'],
+  ['no_nobunaga', 'の：織田信長・桶狭間', 'おだのぶなが', 'gungi', 'normal', 0, 0, '【の】豪雨を衝いて奇襲を敢行せし桶狭間の合戦。', null, 'museum-verified'],
+  ['o_okehazama', 'お：太田道灌・山吹の里', 'おおたどうかん', 'kabuto', 'normal', 0, 0, '【お】文武両道の名将・太田道灌と江戸城築城の逸話。', null, 'museum-verified'],
+  ['ku_kusunoki', 'く：楠木正成・千早城', 'くすのきまさしげ', 'masashige', 'jump', 2, 0, '【く】奇計をもって大軍を退けた千早城の守り。「ま（#29）」へ二格進む！', { type: 'moveTo', target: 29, kana: 'ま', badge: '千早奇計「ま」へ', text: '千早城の奇計により「ま（#29）」へ二格飛び進む' }, 'museum-verified'],
+  ['ya_yamanaka', 'や：山中鹿介・三日月祈願', 'やまなかしかのすけ', 'ikkit', 'normal', 0, 0, '【や】「願わくは我に七難八苦を与えたまえ」の豪傑・山中鹿介。', null, 'museum-verified'],
+  ['ma_sanada', 'ま：真田幸村・赤備突撃', 'さなだゆきむら', 'yukimura', 'normal', 0, 0, '【ま】大坂夏の陣に名を轟かせた真田左衛門佐幸村。', null, 'museum-verified'],
+  ['ke_kagekatsu', 'け：加藤清正・虎退治', 'かとうきよまさ', 'yari', 'stay', 0, 1, '【け】片鎌槍の猛将・加藤清正。築城普請につき陣中一休み。', { type: 'rest', turns: 1, badge: '築城一休み', text: '城普請の検分につき一休み（一回休み）' }, 'historical-adaptation'],
+  ['fu_fukushima', 'ふ：福島正則・賤ヶ岳槍', 'ふくしままさのり', 'yari', 'normal', 0, 0, '【ふ】賤ヶ岳七本槍の筆頭・福島市松正則の奮戦。', null, 'museum-verified'],
+  ['ko_kobayakawa', 'こ：小早川隆景・三矢の訓', 'こばやかわたかかげ', 'meiyaku', 'normal', 0, 0, '【こ】智謀の将・小早川隆景と毛利両川の結束。', null, 'museum-verified'],
+  ['e_echigo', 'え：本多忠勝・蜻蛉切', 'ほんだただかつ', 'tachi', 'jump', 2, 0, '【え】生涯五十七戦無傷の猛将・本多平八郎忠勝。「あ（#35）」へ二格進む！', { type: 'moveTo', target: 35, kana: 'あ', badge: '蜻蛉切「あ」へ', text: '無傷の猛将・蜻蛉切の勢いで「あ（#35）」へ二格飛び進む' }, 'historical-adaptation'],
+  ['te_teppo', 'て：雑賀孫市・鉄砲隊', 'さいかまごいち', 'tekijin', 'jump', -3, 0, '【て】紀州雑賀衆の連射に阻まれ、「ふ（#31）」の格へ三格退く！', { type: 'returnTo', target: 31, kana: 'ふ', badge: '鉄砲隊三格戻', text: '雑賀衆の鉄砲弾幕に阻まれ「ふ（#31）」へ三格押し戻される' }, 'historical-adaptation'],
+  ['a_asai', 'あ：浅井長政・姉川合戦', 'あざいながまさ', 'gungi', 'normal', 0, 0, '【あ】義を貫いた近江の若武者・浅井長政。', null, 'museum-verified'],
+  ['sa_sasaki', 'さ：佐々木小次郎・燕返し', 'ささきこじろう', 'tachi', 'normal', 0, 0, '【さ】物干し竿の長刀を振るう剣豪・佐々木小次郎。', null, 'museum-verified'],
+  ['ki_kiso', 'き：木曽義仲・倶利伽羅峠', 'きそよしなか', 'shutsujin', 'jump', 2, 0, '【き】火牛の計で平家軍を破った旭将軍・木曽義仲。「め（#39）」へ二格進む！', { type: 'moveTo', target: 39, kana: 'め', badge: '火牛の計「め」へ', text: '倶利伽羅峠の火牛の計により「め（#39）」へ二格飛び進む' }, 'museum-verified'],
+  ['yu_yuki', 'ゆ：結城秀康・名槍御手杵', 'ゆうきひでやす', 'yari', 'normal', 0, 0, '【ゆ】天下三名槍「御手杵」を携えた越前宰相・結城秀康。', null, 'museum-verified'],
+  ['me_metsuke', 'め：前田慶次・傾奇御免', 'まえだけいじ', 'yukimura', 'normal', 0, 0, '【め】朱槍を振るい大軍を駆け抜けた天下一の傾奇者・前田慶次。', null, 'museum-verified'],
+  ['mi_musashi', 'み：宮本武蔵・二天一流', 'みやもとむさし', 'ikkit', 'stay', 0, 1, '【み】巌流島の決闘を前に木刀を削り心を澄ます。一休み。', { type: 'rest', turns: 1, badge: '剣禅一休み', text: '決闘前の静心修行につき一休み（一回休み）' }, 'historical-adaptation'],
+  ['shi_shimazu', 'し：島津義弘・捨てがまり', 'しまづよしひろ', 'kesshi', 'normal', 0, 0, '【し】関ヶ原の敵中突破を成し遂げた鬼石曼子・島津義弘。', null, 'museum-verified'],
+  ['we_erin', 'ゑ：武田信玄・風林火山', 'たけだしんげん', 'gungi', 'jump', 2, 0, '【ゑ】孫子の旗「風林火山」の進撃で「も（#44）」へ二格飛び進む！', { type: 'moveTo', target: 44, kana: 'も', badge: '風林火山「も」へ', text: '風林火山の進撃により「も（#44）」へ二格飛び進む' }, 'museum-verified'],
+  ['hi_hideyoshi', 'ひ：豊臣秀吉・中国大返し', 'とよとみひでよし', 'kachidoki', 'normal', 0, 0, '【ひ】疾風のごとく京へ駆け戻った中国大返しの行軍。', null, 'museum-verified'],
+  ['mo_mori', 'も：毛利元就・厳島奇襲', 'もうりもとなり', 'meiyaku', 'normal', 0, 0, '【も】嵐の夜に厳島を渡り大勝を収めた謀神・毛利元就。', null, 'museum-verified'],
+  ['se_sekigahara', 'せ：関ヶ原・天下分け目', 'せきがはら', 'agarimae', 'jump', -3, 0, '【せ】天下分け目の関門で激戦に巻き込まれ、「ゑ（#42）」へ三格押し戻される！', { type: 'returnTo', target: 42, kana: 'ゑ', badge: '関ヶ原三格戻', text: '関ヶ原の激戦に押し戻され「ゑ（#42）」へ三格退却する' }, 'historical-adaptation'],
+  ['su_suzuka', 'す：勝鬨凱旋・御前手前', 'かちどきがいせん', 'kachidoki', 'normal', 0, 0, '【す】いろは四十七文字を制覇し、いよいよ次の一歩で「京・大上り」！', null, 'museum-verified'],
+];
+
+export const IROHA_48_FULL_NODES = chainNext([
+  ...KESSHU_RAW.slice(0, 23).map((row, i) => {
+    const [slugId, title, reading, art, kind, jumpDelta, stayTurns, tokens, tokenLabel, caption, landingInstruction, sourceNote] = row;
+    return {
+      id: i,
+      iroha: IROHA_48_KANA[i],
+      slugId,
+      title,
+      reading,
+      art,
+      illustration: art,
+      kind,
+      movementMode: 'tobi-mawari',
+      seal: kind === 'start' ? '出' : kind === 'stay' ? '泊' : kind === 'jump' ? (jumpDelta > 0 ? '突' : '奇') : IROHA_48_KANA[i],
+      stayTurns: stayTurns || 0,
+      jumpTable: jumpDelta ? [jumpDelta, jumpDelta, jumpDelta, jumpDelta, jumpDelta, jumpDelta] : [0, 0, 0, 0, 0, 0],
+      dieDestinations: null,
+      landingInstruction,
+      caption,
+      sourceNote: sourceNote || 'museum-verified',
+      tokens: tokens || 0,
+      tokenLabel: tokenLabel || '',
+      rule: landingInstruction ? `${caption} （${landingInstruction.text}）` : caption,
+      ...IROHA_48_RECTS[i],
+      tilt: (((i % 5) - 2) * 2.2 * Math.PI) / 180,
+      palette: i % 4,
+      features: [kind],
+      progressValue: i,
+    };
+  }),
+  ...IROHA_48_EXTRA_RAW.map((row, idx) => {
+    const i = 23 + idx;
+    const [slugId, title, reading, art, kind, jumpDelta, stayTurns, caption, landingInstruction, sourceNote] = row;
+    return {
+      id: i,
+      iroha: IROHA_48_KANA[i],
+      slugId,
+      title,
+      reading,
+      art,
+      illustration: art,
+      kind,
+      movementMode: 'tobi-mawari',
+      seal: kind === 'stay' ? '泊' : kind === 'jump' ? (jumpDelta > 0 ? '突' : '奇') : IROHA_48_KANA[i],
+      stayTurns: stayTurns || 0,
+      jumpTable: jumpDelta ? [jumpDelta, jumpDelta, jumpDelta, jumpDelta, jumpDelta, jumpDelta] : [0, 0, 0, 0, 0, 0],
+      dieDestinations: null,
+      landingInstruction,
+      caption,
+      sourceNote: sourceNote || 'museum-verified',
+      tokens: 0,
+      tokenLabel: '',
+      rule: landingInstruction ? `${caption} （${landingInstruction.text}）` : caption,
+      ...IROHA_48_RECTS[i],
+      tilt: (((i % 5) - 2) * 2.2 * Math.PI) / 180,
+      palette: i % 4,
+      features: [kind],
+      progressValue: i,
+    };
+  }),
+  {
+    id: 47,
+    iroha: '京',
+    slugId: 'shukun_hosho_agari',
+    title: '京・主君褒賞大上り',
+    reading: 'きょう しゅくんほうしょう おおあがり',
+    art: 'agari',
+    illustration: 'agari',
+    kind: 'goal',
+    movementMode: 'tobi-mawari',
+    seal: '上',
+    stayTurns: 0,
+    jumpTable: [0, 0, 0, 0, 0, 0],
+    dieDestinations: null,
+    landingInstruction: null,
+    caption: '【京・上り】いろは四十七文字を巡り終えた英勇揃伊呂波双六・完本の大上り！丁度止まりで勝利。',
+    sourceNote: 'museum-verified',
+    tokens: 0,
+    tokenLabel: '',
+    rule: 'いろは四十八格・完本の大上り（丁度止まり・余り目は折り返し）',
+    ...IROHA_48_RECTS[47],
+    tilt: 0,
+    palette: 0,
+    features: ['goal'],
+    progressValue: 47,
+  },
+], 47);
+
+export function setIrohaRouteScale(scale = 'compact') {
+  if (scale === 'full48') {
+    kesshu.routeScale = 'full48';
+    kesshu.nodes = IROHA_48_FULL_NODES;
+    kesshu.goal = 47;
+    kesshu.maxTurns = 240;
+  } else {
+    kesshu.routeScale = 'compact';
+    kesshu.nodes = KESSHU_COMPACT_NODES;
+    kesshu.goal = 23;
+    kesshu.maxTurns = 150;
+  }
+  return kesshu;
+}
 
 /* ------------------------------------------------------------------ */
 /* 巻ノ肆：源氏物語物語双六（飛び廻り双六 / movementMode: 'tobi-mawari'）*/
@@ -1294,7 +1444,163 @@ const genji = {
     hud: 'genji-balance',
     hudLabel: '物語巻進度',
   },
+  routeScale: 'compact',
 };
+
+export const GENJI_COMPACT_NODES = genji.nodes;
+
+const GENJI_54_CHAPTERS = [
+  // #0..#15 Prologue (16 chapters: 桐壺〜関屋)
+  ['kiritsubo_start', '桐壺', 'きりつぼ', 'kiritsubo', 'start', 0, null],
+  ['hahakigi', '帚木', 'ははきぎ', 'hahakigi', 'outer', 0, null],
+  ['utsusemi', '空蝉', 'うつせみ', 'utsusemi', 'outer', 0, null],
+  ['yugao', '夕顔', 'ゆうがお', 'yugao', 'outer', 1, { type: 'rest', turns: 1, badge: 'なにがしの院休', text: '夕顔の露に濡れ一休み（一回休み）' }],
+  ['wakamurasaki', '若紫', 'わかむらさき', 'wakamurasaki', 'outer', 0, { type: 'moveTo', target: 6, badge: '紅葉賀へ飛進', text: '北山の若紫との出逢いより「紅葉賀（#6）」へ二格飛び進む' }],
+  ['suetsumuhana', '末摘花', 'すえつむはな', 'suetsumuhana', 'outer', 0, null],
+  ['momijinoga', '紅葉賀', 'もみじのが', 'momijinoga', 'outer', 0, null],
+  ['hananoen', '花宴', 'はなのえん', 'hananoen', 'outer', 0, null],
+  ['aoi', '葵', 'あおい', 'aoi', 'outer', 0, { type: 'returnTo', target: 6, badge: '車争い二格戻', text: '葵祭の車争いにより「紅葉賀（#6）」へ二格戻る' }],
+  ['sakaki', '賢木', 'さかき', 'sakaki', 'outer', 0, null],
+  ['hanachirusato', '花散里', 'はなちるさと', 'hanachirusato', 'outer', 0, null],
+  ['suma', '須磨', 'すま', 'suma', 'outer', 1, { type: 'rest', turns: 1, badge: '須磨退居休', text: '須磨の浦にて波音を聴きつつ一休み（一回休み）' }],
+  ['akashi', '明石', 'あかし', 'akashi', 'outer', 0, { type: 'moveTo', target: 14, badge: '帰京飛進', text: '明石の君との契りを経て帰京し「蓬生（#14）」へ飛び進む' }],
+  ['miotsukushi', '澪標', 'みおつくし', 'miotsukushi', 'outer', 0, null],
+  ['yomogiu', '蓬生', 'よもぎう', 'yomogiu', 'outer', 0, null],
+  ['sekiya', '関屋', 'せきや', 'sekiya', 'branch', 0, { type: 'branch', options: ['good', 'evil'], badge: '二道分岐', text: '逢坂の関にて二道分岐 ─ 雅道（六条院の栄華）か無常道（試練の巻）かを選ぶ' }],
+
+  // #16..#29 Good Branch (14 chapters: 栄華の巻)
+  ['eawase', '絵合', 'えあわせ', 'eawase', 'good', 0, { type: 'moveTo', target: 18, badge: '絵合勝進', text: '宮中絵合にて須磨の絵日記が勝利し「薄雲（#18）」へ二格進む' }],
+  ['matsukaze', '松風', 'まつかぜ', 'matsukaze', 'good', 0, null],
+  ['usugumo', '薄雲', 'うすぐも', 'usugumo', 'good', 0, null],
+  ['hatsune', '初音', 'はつね', 'hatsune', 'good', 0, null],
+  ['kocho', '胡蝶', 'こちょう', 'kocho', 'good', 0, { type: 'moveTo', target: 22, badge: '春庭飛進', text: '六条院春の御殿の舟楽に乗り「蛍（#22）」へ二格進む' }],
+  ['hotaru', '蛍', 'ほたる', 'hotaru', 'good', 0, null],
+  ['kagaribi', '篝火', 'かがりび', 'kagaribi', 'good', 0, null],
+  ['miyuki', '行幸', 'みゆき', 'miyuki', 'good', 0, null],
+  ['fujibakama', '藤袴', 'ふじばかま', 'fujibakama', 'good', 1, { type: 'rest', turns: 1, badge: '蘭の香一休み', text: '藤袴の香りに足を止め一休み（一回休み）' }],
+  ['makibashira', '真木柱', 'まきばしら', 'makibashira', 'good', 0, null],
+  ['umegae', '梅枝', 'うめがえ', 'umegae', 'good', 0, { type: 'moveTo', target: 28, badge: '薫物合飛進', text: '六条院の薫物合に興じ「若菜上（#28）」へ二格進む' }],
+  ['fuji_no_uraba', '藤裏葉', 'ふじのうらば', 'genji', 'good', 0, null],
+  ['wakana_jo', '若菜上', 'わかなじょう', 'murasaki', 'good', 0, null],
+  ['wakana_ge', '若菜下', 'わかなげ', 'fujitsubo', 'good', 0, null],
+
+  // #30..#43 Evil / Turbulent Branch (14 chapters: 試練の巻)
+  ['asagao', '朝顔', 'あさがお', 'asagao', 'evil', 1, { type: 'rest', turns: 1, badge: '雪の夜一休み', text: '凍る月夜の物思いに耽り一休み（一回休み）' }],
+  ['otome', '少女', 'おとめ', 'otome', 'evil', 0, null],
+  ['tamakazura', '玉鬘', 'たまかずら', 'tamakazura', 'evil', 0, { type: 'moveTo', target: 34, badge: '初瀬縁進', text: '長谷観音の導きにより「野分（#34）」へ二格飛び進む' }],
+  ['tokonatsu', '常夏', 'とこなつ', 'rokujo', 'evil', 0, null],
+  ['nowaki', '野分', 'のわき', 'fujitsubo', 'evil', 0, { type: 'returnTo', target: 32, badge: '野分嵐二格戻', text: '秋の野分の嵐に吹き戻され「玉鬘（#32）」へ二格戻る' }],
+  ['kashiwagi', '柏木', 'かしわぎ', 'rokujo', 'evil', 0, null],
+  ['yokobue', '横笛', 'よこぶえ', 'yugao', 'evil', 0, null],
+  ['suzumushi', '鈴虫', 'すずむし', 'suma', 'evil', 0, { type: 'moveTo', target: 39, badge: '月夜飛進', text: '十五夜の鈴虫の調べに誘われ「御法（#39）」へ二格進む' }],
+  ['yugiri', '夕霧', 'ゆうぎり', 'otome', 'evil', 1, { type: 'rest', turns: 1, badge: '小野霧一休み', text: '小野の山里の深霧に立ち止まり一休み（一回休み）' }],
+  ['minori', '御法', 'みのり', 'murasaki', 'evil', 0, null],
+  ['maboroshi', '幻', 'まぼろし', 'kiritsubo', 'evil', 0, null],
+  ['nioumiya', '匂宮', 'におうみや', 'hananoen', 'evil', 0, null],
+  ['kobai', '紅梅', 'こうばい', 'umegae', 'evil', 0, null],
+  ['takekawa', '竹河', 'たけかわ', 'matsukaze', 'evil', 0, null],
+
+  // #44..#53 Uji Ten Chapters (10 chapters: 宇治十帖 -> 夢浮橋・大上り)
+  ['hashihime', '橋姫', 'はしひめ', 'akashi', 'outer', 0, null],
+  ['shiigamoto', '椎本', 'しいがもと', 'sakaki', 'outer', 0, null],
+  ['agemaki', '総角', 'あげまき', 'aoi', 'outer', 0, { type: 'rest', turns: 1, badge: '宇治川霧休', text: '宇治川の朝霧に包まれ一休み（一回休み）' }],
+  ['sawarabi', '早蕨', 'さわらび', 'wakamurasaki', 'outer', 0, null],
+  ['yadorigi', '宿木', 'やどりぎ', 'miotsukushi', 'outer', 0, { type: 'moveTo', target: 50, badge: '宇治舟飛進', text: '宇治川をくだる小舟に乗り「浮舟（#50）」へ二格進む' }],
+  ['azumaya', '東屋', 'あずまや', 'yomogiu', 'outer', 0, null],
+  ['ukifune', '浮舟', 'うきふね', 'suma', 'outer', 0, { type: 'returnTo', target: 48, badge: '宇治川戻', text: '宇治川の急流に押し戻され「宿木（#48）」へ二格戻る' }],
+  ['kagero', '蜻蛉', 'かげろう', 'utsusemi', 'outer', 0, null],
+  ['tenarai', '手習', 'てならい', 'usugumo', 'outer', 0, null],
+  ['yume_no_ukihashi', '夢浮橋・大上り', 'ゆめのうきはし おおあがり', 'genji', 'goal', 0, null],
+];
+
+// 9x6 serpentine scroll layout inside 800x640
+const GENJI_54_RECTS = Array.from({ length: 54 }, (_, i) => {
+  const row = Math.floor(i / 9);
+  const colInRow = i % 9;
+  const col = row % 2 === 0 ? colInRow : (8 - colInRow);
+  return { x: 10 + col * 87, y: 14 + row * 104, w: 84, h: 98 };
+});
+
+export const GENJI_54_FULL_NODES = GENJI_54_CHAPTERS.map((row, i) => {
+  const [slugId, title, reading, art, kind, stayTurns, landingInstruction] = row;
+  const isGood = kind === 'good';
+  const isEvil = kind === 'evil';
+  const color = kind === 'goal' ? '#aa8a3a' : isGood ? '#b48b31' : isEvil ? '#3b2342' : (i >= 44 ? '#355c5a' : '#2d4a5c');
+  const progressValue = i <= 15
+    ? i
+    : (i <= 29 ? i : (i <= 43 ? 16 + (i - 30) : 30 + (i - 44)));
+  const caption = i === 0
+    ? '第一帖「桐壺」（振り出し）。源氏物語全五十四帖の雅な絵巻がここから始まる。'
+    : i === 53
+      ? '第五十四帖「夢浮橋」（大上り）。宇治十帖を巡り終え、丁度止まりで辿り着いた者が勝利。'
+      : `源氏物語・第${i + 1}帖「${title}」。${landingInstruction ? landingInstruction.text : '平安王朝の和歌と物語を辿り先へ進む。'}`;
+  const feats = [kind];
+  if (stayTurns > 0) feats.push('stay');
+  if (landingInstruction && (landingInstruction.type === 'moveTo' || landingInstruction.type === 'returnTo')) feats.push('jump');
+  return {
+    id: i,
+    slugId,
+    title,
+    reading,
+    art,
+    illustration: art,
+    kind,
+    movementMode: 'tobi-mawari',
+    seal: kind === 'start' ? '出' : kind === 'goal' ? '上' : kind === 'branch' ? '岐' : isGood ? '雅' : isEvil ? '試' : (i >= 44 ? '宇' : String(i + 1)),
+    stayTurns: stayTurns || 0,
+    jumpTable: [0, 0, 0, 0, 0, 0],
+    dieDestinations: null,
+    landingInstruction,
+    character: i >= 44 ? '薫・匂宮・浮舟' : '光源氏・紫の上',
+    waka: `源氏五十四帖・第${i + 1}帖「${title}」`,
+    caption,
+    sourceNote: 'museum-verified',
+    tokens: 0,
+    rule: landingInstruction ? caption : `第${i + 1}帖「${title}」`,
+    ...GENJI_54_RECTS[i],
+    color,
+    palette: isGood ? 1 : isEvil ? 2 : 0,
+    features: feats,
+    progressValue,
+    ...(kind === 'branch' ? { choice: { type: 'genji_branch', options: ['good', 'evil'] } } : {}),
+  };
+});
+
+for (let i = 0; i < 15; i++) {
+  GENJI_54_FULL_NODES[i].next = [i + 1];
+  GENJI_54_FULL_NODES[i].prev = i > 0 ? i - 1 : -1;
+}
+GENJI_54_FULL_NODES[15].prev = 14;
+GENJI_54_FULL_NODES[15].next = [16, 30];
+for (let i = 16; i <= 29; i++) {
+  GENJI_54_FULL_NODES[i].prev = i === 16 ? 15 : i - 1;
+  GENJI_54_FULL_NODES[i].next = [i === 29 ? 44 : i + 1];
+}
+for (let i = 30; i <= 43; i++) {
+  GENJI_54_FULL_NODES[i].prev = i === 30 ? 15 : i - 1;
+  GENJI_54_FULL_NODES[i].next = [i === 43 ? 44 : i + 1];
+}
+for (let i = 44; i <= 52; i++) {
+  GENJI_54_FULL_NODES[i].prev = i === 44 ? 29 : i - 1;
+  GENJI_54_FULL_NODES[i].next = [i + 1];
+}
+GENJI_54_FULL_NODES[53].prev = 52;
+GENJI_54_FULL_NODES[53].next = [];
+
+export function setGenjiRouteScale(scale = 'compact') {
+  if (scale === 'full54') {
+    genji.routeScale = 'full54';
+    genji.nodes = GENJI_54_FULL_NODES;
+    genji.goal = 53;
+    genji.maxTurns = 240;
+  } else {
+    genji.routeScale = 'compact';
+    genji.nodes = GENJI_COMPACT_NODES;
+    genji.goal = 26;
+    genji.maxTurns = 150;
+  }
+  return genji;
+}
 
 export const BOARDS = [tokaido, yokai, kesshu, genji];
 

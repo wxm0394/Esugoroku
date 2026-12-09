@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   BOARDS, UKIYOE_CARDS, CHARMS, CHARM_BY_ID, ACHIEVEMENTS,
   MAX_EQUIPPED_CHARMS, sanitizeCharmLoadout, createMatch, getBoard,
-  setTokaidoRouteScale, TOKAIDO_53_FULL_NODES, TOKAIDO_COMPACT_NODES,
+  setTokaidoRouteScale, setIrohaRouteScale, setGenjiRouteScale, TOKAIDO_53_FULL_NODES, TOKAIDO_COMPACT_NODES, IROHA_48_FULL_NODES, GENJI_54_FULL_NODES,
   HISTORICAL_KOMA, KITSUNE_KEN_HANDS, resolveNodeRef,
 } from '../mobile/js/boards.js';
 import {
@@ -1375,6 +1375,38 @@ test('Trailing player receives comeback Hikyaku (飛脚札) card and can apply +
   assert.ok(findEvent(r2.events, 'hikyaku_nudge'));
   assert.equal(r2.state.hikyakuCards[0], 0);
   assert.equal(r2.state.pos[0], 4); // #1 + 3 = #4 (tsurumi, rest)
+});
+
+
+test('Iroha full48 switch loads all 48 nodes (いろは47文字 + 京大上り) with 100% graph reachability', () => {
+  const fullIroha = setIrohaRouteScale('full48');
+  assert.equal(fullIroha.nodes.length, 48);
+  assert.equal(fullIroha.goal, 47);
+  assert.equal(fullIroha.nodes[0].iroha, 'い');
+  assert.equal(fullIroha.nodes[46].iroha, 'す');
+  assert.equal(fullIroha.nodes[47].iroha, '京');
+  const rep = EsugorokuCore.verifyBoardReachability(fullIroha, 'historical');
+  assert.equal(rep.ok, true, `Iroha full48 deadEnds=${JSON.stringify(rep.deadEnds)}`);
+  assert.equal(rep.reachableFromStart, 48);
+  assert.equal(rep.canReachGoalCount, 48);
+  setIrohaRouteScale('compact');
+  assert.equal(getBoard(2).nodes.length, 24);
+});
+
+test('Genji full54 switch loads all 54 canonical chapters (桐壺〜夢浮橋) with Sekiya #15 branch and 100% reachability', () => {
+  const fullGenji = setGenjiRouteScale('full54');
+  assert.equal(fullGenji.nodes.length, 54);
+  assert.equal(fullGenji.goal, 53);
+  assert.equal(fullGenji.nodes[0].title, '桐壺');
+  assert.equal(fullGenji.nodes[15].title, '関屋');
+  assert.deepEqual(fullGenji.nodes[15].next, [16, 30]);
+  assert.ok(fullGenji.nodes[53].title.includes('夢浮橋'));
+  const rep = EsugorokuCore.verifyBoardReachability(fullGenji, 'historical');
+  assert.equal(rep.ok, true, `Genji full54 deadEnds=${JSON.stringify(rep.deadEnds)}`);
+  assert.equal(rep.reachableFromStart, 54);
+  assert.equal(rep.canReachGoalCount, 54);
+  setGenjiRouteScale('compact');
+  assert.equal(getBoard(3).nodes.length, 27);
 });
 
 console.log(`\n${passed} tests passed, ${failures.length} failed.`);

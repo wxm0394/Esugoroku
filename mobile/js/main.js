@@ -12,7 +12,7 @@ import {
 import {
   BOARDS, UKIYOE_CARDS, CHARMS, CHARM_BY_ID, ACHIEVEMENTS,
   HISTORICAL_KOMA, KITSUNE_KEN_META,
-  getCardById, sanitizeCharmLoadout, setTokaidoRouteScale,
+  getCardById, sanitizeCharmLoadout, setTokaidoRouteScale, setIrohaRouteScale, setGenjiRouteScale,
 } from './boards.js';
 import { EsugorokuCore, computeDieTargetEulerYXZ, evaluateDieTopFaceYXZ } from './core.js';
 import { invalidateScene } from './board_renderer.js';
@@ -514,8 +514,22 @@ function syncHudDOM() {
   }
   const scaleBtn = document.getElementById('btn-tokaido-scale');
   if (scaleBtn) {
-    const curScale = BOARDS[0]?.tokaidoScale || G.tokaidoScale || 'compact';
-    scaleBtn.textContent = curScale === 'full53' ? '🗾 東海道: 53次完本(55格)' : '🗾 東海道: 25格略式';
+    if (G.boardIdx === 0) {
+      const curScale = BOARDS[0]?.routeScale || G.tokaidoScale || 'compact';
+      scaleBtn.disabled = false;
+      scaleBtn.textContent = curScale === 'full53' ? '🗾 東海道: 53次完本(55格)' : '🗾 東海道: 25格略式';
+    } else if (G.boardIdx === 2) {
+      const curScale = BOARDS[2]?.routeScale || G.irohaScale || 'compact';
+      scaleBtn.disabled = false;
+      scaleBtn.textContent = curScale === 'full48' ? '⚔️ 伊呂波: 完本(48格)' : '⚔️ 伊呂波: 24格略式';
+    } else if (G.boardIdx === 3) {
+      const curScale = BOARDS[3]?.routeScale || G.genjiScale || 'compact';
+      scaleBtn.disabled = false;
+      scaleBtn.textContent = curScale === 'full54' ? '🌸 源氏: 五十四帖完本(54格)' : '🌸 源氏: 27格略式';
+    } else {
+      scaleBtn.disabled = true;
+      scaleBtn.textContent = '👹 百種怪談: 原図25格';
+    }
   }
 
   // Sync AI difficulty select in topbar
@@ -2035,12 +2049,20 @@ function setupDOMControls() {
     audio.paper();
   });
 
-  // Tokaido Route Scale Toggle ('compact' 25 nodes vs 'full53' 55 nodes)
+  // Board Route Scale Toggle (Tokaido 25/55, Iroha 24/48, Genji 27/54)
   const scaleBtn = document.getElementById('btn-tokaido-scale');
   scaleBtn?.addEventListener('click', () => {
     unlockAudioOnce();
-    const nextScale = (BOARDS[0]?.tokaidoScale || G.tokaidoScale) === 'full53' ? 'compact' : 'full53';
-    window.__ESR__.setTokaidoScale(nextScale);
+    if (G.boardIdx === 0) {
+      const nextScale = (BOARDS[0]?.routeScale || G.tokaidoScale) === 'full53' ? 'compact' : 'full53';
+      window.__ESR__.setTokaidoScale(nextScale);
+    } else if (G.boardIdx === 2) {
+      const nextScale = (BOARDS[2]?.routeScale || G.irohaScale) === 'full48' ? 'compact' : 'full48';
+      window.__ESR__.setIrohaScale(nextScale);
+    } else if (G.boardIdx === 3) {
+      const nextScale = (BOARDS[3]?.routeScale || G.genjiScale) === 'full54' ? 'compact' : 'full54';
+      window.__ESR__.setGenjiScale(nextScale);
+    }
     audio.paper();
   });
 
@@ -2642,6 +2664,32 @@ window.__ESR__ = {
       resetMatchState();
       invalidateScene();
       if (tabletop) tabletop.buildBoard(0);
+      statusForTurn();
+      syncHudDOM();
+    }
+    return snapshot();
+  },
+  setIrohaScale(scaleMode) {
+    const mode = scaleMode === 'full48' ? 'full48' : 'compact';
+    G.irohaScale = mode;
+    setIrohaRouteScale(mode);
+    if (G.boardIdx === 2) {
+      resetMatchState();
+      invalidateScene();
+      if (tabletop) tabletop.buildBoard(2);
+      statusForTurn();
+      syncHudDOM();
+    }
+    return snapshot();
+  },
+  setGenjiScale(scaleMode) {
+    const mode = scaleMode === 'full54' ? 'full54' : 'compact';
+    G.genjiScale = mode;
+    setGenjiRouteScale(mode);
+    if (G.boardIdx === 3) {
+      resetMatchState();
+      invalidateScene();
+      if (tabletop) tabletop.buildBoard(3);
       statusForTurn();
       syncHudDOM();
     }
