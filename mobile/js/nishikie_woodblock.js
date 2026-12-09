@@ -28,15 +28,15 @@ export const UKIYOE_INK = {
 
 // The 9 unique historical Edo E-Sugoroku master sheets uploaded by the user
 export const MASTER_SHEETS = {
-  tokaido_jinja: '/assets/aistudio/v2-de9b2227c1ae60d2ad93091f2c368ba2_r_33d70672.jpg',
-  tokaido_map: '/assets/aistudio/v2-0287deb0080d07adcf42166238672c64_r_b2a0b162.jpg',
-  tokaido_meibutsu: '/assets/aistudio/v2-a25c0e4de38fc6975ace74efb5fd39cc_r_b65cdc4b.jpg',
-  yokai_collage: '/assets/aistudio/v2-be2eef69ff02fff49f3a362045aa1bb0_r_5a6413a7.jpg',
-  yokai_kabuki: '/assets/aistudio/v2-ec2e63aab108e2656b088d7dfba6b0ce_r_f3890e4f.jpg',
-  kesshu_tilted: '/assets/aistudio/v2-66c8cbba45a5e5db3bbeae4d884a556c_r_a1e662dd.jpg',
-  kesshu_portraits: '/assets/aistudio/v2-c6536ca0828d251624fa2494fdc2d7e8_r_cf951d0e.jpg',
-  genji_strips: '/assets/aistudio/v2-2ea7f57afdf0bf62b4d0d8854269efe9_r_cfd81106.jpg',
-  genji_palace: '/assets/aistudio/v2-fd75dd6025dfca9de24f93b336657329_r_2483b494.jpg',
+  tokaido_jinja: 'assets/aistudio/v2-de9b2227c1ae60d2ad93091f2c368ba2_r_33d70672.jpg',
+  tokaido_map: 'assets/aistudio/v2-0287deb0080d07adcf42166238672c64_r_b2a0b162.jpg',
+  tokaido_meibutsu: 'assets/aistudio/v2-a25c0e4de38fc6975ace74efb5fd39cc_r_b65cdc4b.jpg',
+  yokai_collage: 'assets/aistudio/v2-be2eef69ff02fff49f3a362045aa1bb0_r_5a6413a7.jpg',
+  yokai_kabuki: 'assets/aistudio/v2-ec2e63aab108e2656b088d7dfba6b0ce_r_f3890e4f.jpg',
+  kesshu_tilted: 'assets/aistudio/v2-66c8cbba45a5e5db3bbeae4d884a556c_r_a1e662dd.jpg',
+  kesshu_portraits: 'assets/aistudio/v2-c6536ca0828d251624fa2494fdc2d7e8_r_cf951d0e.jpg',
+  genji_strips: 'assets/aistudio/v2-2ea7f57afdf0bf62b4d0d8854269efe9_r_cfd81106.jpg',
+  genji_palace: 'assets/aistudio/v2-fd75dd6025dfca9de24f93b336657329_r_2483b494.jpg',
 };
 
 const loadedImages = new Map();

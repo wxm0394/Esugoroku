@@ -7,8 +7,9 @@
     "dev": "PORT=3000 HOST=0.0.0.0 node server.js",
     "start": "PORT=3000 HOST=0.0.0.0 node server.js",
     "build": "node tools/test_js_rules.mjs",
-    "lint": "node --check server.js && node --check mobile/js/main.js",
-    "test": "node tools/test_js_rules.mjs"
+    "lint": "node --check server.js && node --check mobile/js/boards.js && node --check mobile/js/core.js && node --check mobile/js/main.js",
+    "test": "node tools/test_js_rules.mjs",
+    "build:pages": "node tools/build_pages.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
