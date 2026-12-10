@@ -266,4 +266,12 @@ test('E-Sugoroku Cloud Accounts & Saves Backend API', async (t) => {
     const htmlCache = htmlRes.headers.get('cache-control') || '';
     assert.match(htmlCache, /no-store/i);
   });
+
+  await t.test('8. compresses large text/CSS assets with gzip', async () => {
+    const cssRes = await fetch(`${srv.baseUrl}/fonts.css`, {
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(cssRes.status, 200);
+    assert.equal(cssRes.headers.get('content-encoding'), 'gzip');
+  });
 });

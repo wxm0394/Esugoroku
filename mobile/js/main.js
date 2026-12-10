@@ -2388,8 +2388,59 @@ function afterDraw(cb) {
   frameId = window.setTimeout(poll, 4);
 }
 
+let lastInteractionAt = typeof performance !== 'undefined' ? performance.now() : 0;
+let tabHidden = typeof document !== 'undefined' ? Boolean(document.hidden) : false;
+let lastIdleRenderAt = 0;
+
+function markUserActive() {
+  lastInteractionAt = performance.now();
+}
+
+if (typeof window !== 'undefined') {
+  for (const evt of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) {
+    window.addEventListener(evt, markUserActive, { passive: true });
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    tabHidden = Boolean(document.hidden);
+    if (tabHidden) {
+      if (frameId) {
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        frameId = 0;
+      }
+    } else {
+      last = performance.now();
+      markUserActive();
+      if (!frameId) {
+        frameId = requestAnimationFrame(tick);
+      }
+    }
+  });
+}
+
+function isSceneActivelyAnimating(now) {
+  if (G.phase !== 'ROLL') return true;
+  if (now - lastInteractionAt < 1400) return true;
+  if (tabletop && (tabletop.presetTransition || tabletop.diceAnim?.active)) return true;
+  return false;
+}
+
 function tick() {
+  frameId = 0;
+  if (tabHidden) return;
   const now = performance.now();
+  const active = isSceneActivelyAnimating(now);
+
+  // Smoothly throttle idle GPU redraws to ~20fps when stationary; instant 60fps on interaction/animation
+  if (!active && !(tabletop && tabletop.isSoftwareGl) && (now - lastIdleRenderAt < 48)) {
+    frameId = requestAnimationFrame(tick);
+    return;
+  }
+  lastIdleRenderAt = now;
+
   const dt = Math.min(0.05, (now - last) / 1000 || 0.016);
   last = now;
   update(dt);

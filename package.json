@@ -12,6 +12,7 @@
     "build:pages": "node tools/build_pages.mjs"
   },
   "dependencies": {
+    "compression": "^1.8.2",
     "express": "^4.22.3",
     "pg": "^8.23.1",
     "three": "^0.187.0"
