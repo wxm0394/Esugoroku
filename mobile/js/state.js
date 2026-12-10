@@ -360,9 +360,16 @@ export function syncDerivedHudFromMatch(match = G.match) {
   }
 }
 
-export function saveProfile() {
-  if (typeof localStorage === 'undefined') return;
-  const payload = {
+const profileSaveListeners = new Set();
+
+export function onProfileSaved(listener) {
+  if (typeof listener !== 'function') return () => {};
+  profileSaveListeners.add(listener);
+  return () => profileSaveListeners.delete(listener);
+}
+
+export function getProfileSnapshot() {
+  return {
     version: PROFILE_SCHEMA_VERSION,
     collection: [...G.collection],
     charms: [...G.charms],
@@ -373,11 +380,109 @@ export function saveProfile() {
     bgmEnabled: G.bgmEnabled,
     achievements: [...G.achievements],
     records: G.records,
+    boardIdx: G.boardIdx,
+    ruleMode: G.ruleMode,
+    playerCount: G.playerCount,
+    tokaidoScale: G.tokaidoScale,
+    irohaScale: G.irohaScale,
+    genjiScale: G.genjiScale,
   };
+}
+
+export function applyProfileSnapshot(raw) {
+  const migrated = migrateProfileData(null, raw);
+  G.collection = new Set(migrated.collection);
+  G.charms = [...migrated.charms];
+  G.customHandCard = migrated.customHandCard;
+  G.aiDifficulty = migrated.aiDifficulty;
+  G.mode = migrated.mode;
+  G.audioEnabled = migrated.audioEnabled;
+  G.bgmEnabled = migrated.bgmEnabled;
+  G.achievements = new Set(migrated.achievements);
+  G.records = migrated.records;
+
+  if (raw && typeof raw === 'object') {
+    if (typeof raw.boardIdx === 'number' && raw.boardIdx >= 0 && raw.boardIdx <= 3) {
+      G.boardIdx = Math.floor(raw.boardIdx);
+    }
+    if (['historical', 'kitsune', 'legacy'].includes(raw.ruleMode)) {
+      G.ruleMode = raw.ruleMode;
+    }
+    if (typeof raw.playerCount === 'number' && raw.playerCount >= 2 && raw.playerCount <= 4) {
+      G.playerCount = Math.floor(raw.playerCount);
+    }
+    if (raw.tokaidoScale === 'compact' || raw.tokaidoScale === 'full53') {
+      G.tokaidoScale = raw.tokaidoScale;
+    }
+    if (raw.irohaScale === 'compact' || raw.irohaScale === 'full48') {
+      G.irohaScale = raw.irohaScale;
+    }
+    if (raw.genjiScale === 'compact' || raw.genjiScale === 'full54') {
+      G.genjiScale = raw.genjiScale;
+    }
+  }
+
+  saveProfile({ silent: true });
+  return getProfileSnapshot();
+}
+
+export function exportProfileBackupJson() {
+  return JSON.stringify(
+    {
+      format: 'esugoroku_save_backup',
+      version: PROFILE_SCHEMA_VERSION,
+      exportedAt: new Date().toISOString(),
+      state: getProfileSnapshot(),
+    },
+    null,
+    2
+  );
+}
+
+export function parseImportedProfileBackup(rawJson) {
+  let parsed;
   try {
-    localStorage.setItem(PROFILE_KEY_V2, JSON.stringify(payload));
+    parsed = JSON.parse(rawJson);
   } catch {
-    // Private browsing / storage disabled: game stays playable.
+    return { ok: false, error: 'INVALID_JSON' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'INVALID_SAVE_SCHEMA' };
+  }
+  let candidate = parsed;
+  if (
+    parsed.format === 'esugoroku_save_backup' &&
+    parsed.state &&
+    typeof parsed.state === 'object'
+  ) {
+    candidate = parsed.state;
+  }
+  if (
+    (candidate.version !== 1 && candidate.version !== 2) ||
+    !Array.isArray(candidate.collection)
+  ) {
+    return { ok: false, error: 'INVALID_SAVE_SCHEMA' };
+  }
+  return { ok: true, state: candidate };
+}
+
+export function saveProfile(options = {}) {
+  const payload = getProfileSnapshot();
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(PROFILE_KEY_V2, JSON.stringify(payload));
+    } catch {
+      // Private browsing / storage disabled: game stays playable.
+    }
+  }
+  if (!options.silent) {
+    for (const fn of profileSaveListeners) {
+      try {
+        fn(payload);
+      } catch {
+        // ignore listener errors
+      }
+    }
   }
 }
 
