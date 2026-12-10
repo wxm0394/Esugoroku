@@ -518,6 +518,8 @@ const UkiyoeWoodblockShader = {
     uOutlineScale: { value: 1.12 },
     uPaperScale: { value: new THREE.Vector2(3.4, 2.2) },
     uInkColor: { value: new THREE.Color('#160f0a') },
+    uFocusDepth: { value: 0.24 },
+    uDofStrength: { value: 0.42 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -542,6 +544,8 @@ const UkiyoeWoodblockShader = {
     uniform float uOutlineScale;
     uniform vec2 uPaperScale;
     uniform vec3 uInkColor;
+    uniform float uFocusDepth;
+    uniform float uDofStrength;
 
     varying vec2 vUv;
 
@@ -616,6 +620,19 @@ const UkiyoeWoodblockShader = {
       float distNorm = max(0.08, d11 * 0.82);
       float depthGrad = length(vec2(depthGx, depthGy)) / distNorm;
       float depthCrease = abs((d10 + d01 + d21 + d12) - 4.0 * d11) * 6.5 / distNorm;
+
+      // Subtle miniature tabletop Depth-of-Field (景深) using hardware depth buffer (zero extra passes)
+      float dofCoc = smoothstep(0.055, 0.24, abs(d11 - uFocusDepth)) * uDofStrength;
+      if (dofCoc > 0.01) {
+        vec2 dofStep = (dofCoc * 3.2) / max(uResolution, vec2(1.0));
+        vec3 dofTap = (
+          sampleSceneSrgb(vUv + dofStep * vec2( 1.0,  0.8)) +
+          sampleSceneSrgb(vUv + dofStep * vec2(-1.0,  0.8)) +
+          sampleSceneSrgb(vUv + dofStep * vec2( 0.8, -1.0)) +
+          sampleSceneSrgb(vUv + dofStep * vec2(-0.8, -1.0))
+        ) * 0.25;
+        baseCol = mix(baseCol, dofTap, clamp(dofCoc * 0.85, 0.0, 0.72));
+      }
 
       vec3 c00 = sampleSceneSrgb(uvJit + texel * vec2(-1.0, -1.0));
       vec3 c10 = sampleSceneSrgb(uvJit + texel * vec2( 0.0, -1.0));
@@ -770,6 +787,7 @@ export class Tabletop3D {
 
     this.setupLights();
     this.setupTableEnvironment();
+    this.setupAmbientParticles();
     this.setupPawns();
     this.setupDiceBowlAndDie();
     this.scene.add(this.boardGroup);
@@ -826,6 +844,7 @@ export class Tabletop3D {
     this.ukiyoePass.uniforms.uCameraFar.value = this.camera.far;
     this.ukiyoePass.uniforms.uExposure.value = this.renderer.toneMappingExposure;
     this.ukiyoePass.uniforms.uPaperScale.value.set((width / 420) * 1.15, (height / 420) * 1.15);
+    this.ukiyoePass.uniforms.uDofStrength.value = this.isSoftwareGl ? 0.0 : (this.isCompactMobile ? 0.24 : 0.42);
 
     // Bind the active readBuffer's depthTexture right before UkiyoePass executes each frame
     const origPassRender = this.ukiyoePass.render.bind(this.ukiyoePass);
@@ -849,12 +868,14 @@ export class Tabletop3D {
         this.ukiyoePass.uniforms.uInkStrength.value = 0.92;
         this.ukiyoePass.uniforms.uPaperStrength.value = 0.86;
         this.ukiyoePass.uniforms.uPosterizeLevels.value = 11.0;
+        this.ukiyoePass.uniforms.uDofStrength.value = this.isSoftwareGl ? 0.0 : (this.isCompactMobile ? 0.24 : 0.42);
       } else if (next === 'sumizuri') {
         this.ukiyoePass.uniforms.uEnabled.value = 1.0;
         this.ukiyoePass.uniforms.uMode.value = 1;
         this.ukiyoePass.uniforms.uInkStrength.value = 1.0;
         this.ukiyoePass.uniforms.uPaperStrength.value = 0.96;
         this.ukiyoePass.uniforms.uPosterizeLevels.value = 7.5;
+        this.ukiyoePass.uniforms.uDofStrength.value = this.isSoftwareGl ? 0.0 : (this.isCompactMobile ? 0.16 : 0.28);
       } else {
         this.ukiyoePass.uniforms.uEnabled.value = 0.0;
         this.ukiyoePass.uniforms.uMode.value = 2;
@@ -1026,6 +1047,116 @@ export class Tabletop3D {
       this.rimLight.color.set(p.rimColor);
       this.rimLight.intensity = p.rimInt;
     }
+    this.applyAmbientParticleTheme(boardId);
+  }
+
+  setupAmbientParticles() {
+    if (this.isSoftwareGl) {
+      this.ambientParticles = null;
+      return;
+    }
+    const count = this.isCompactMobile ? 48 : 96;
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+    g.addColorStop(0.45, 'rgba(255,250,242,0.75)');
+    g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(32, 32, 28, 22, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.userData = { shared: true };
+
+    const positions = new Float32Array(count * 3);
+    const phases = new Float32Array(count);
+    const speeds = new Float32Array(count);
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3 + 0] = (Math.random() - 0.5) * (BOARD_W + 14);
+      positions[i * 3 + 1] = 1.2 + Math.random() * 14.5;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * (BOARD_D + 12);
+      phases[i] = Math.random() * Math.PI * 2;
+      speeds[i] = 0.65 + Math.random() * 0.75;
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      map: tex,
+      color: new THREE.Color('#f7c5cc'),
+      size: this.isCompactMobile ? 0.52 : 0.46,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    const points = new THREE.Points(geom, mat);
+    points.renderOrder = 14;
+    this.scene.add(points);
+    this.ambientParticles = {
+      points,
+      geom,
+      mat,
+      count,
+      phases,
+      speeds,
+      vx: 1.05,
+      vy: -0.52,
+      vz: 0.28,
+      sway: 0.45,
+    };
+  }
+
+  applyAmbientParticleTheme(boardId) {
+    const ap = this.ambientParticles;
+    if (!ap) return;
+    const themes = {
+      tokaido: { color: '#f7c5cc', vx: 1.05, vy: -0.52, vz: 0.28, sway: 0.55, opacity: 0.68, size: 0.48, additive: false },
+      yokai:   { color: '#78f2d8', vx: 0.18, vy:  0.46, vz: -0.14, sway: 0.72, opacity: 0.78, size: 0.56, additive: true },
+      kesshu:  { color: '#ff9d4a', vx: 0.68, vy:  0.65, vz: -0.24, sway: 0.50, opacity: 0.74, size: 0.44, additive: true },
+      genji:   { color: '#f2d68a', vx: -0.35, vy: -0.32, vz: 0.22, sway: 0.42, opacity: 0.64, size: 0.42, additive: true },
+    };
+    const t = themes[boardId] || themes.tokaido;
+    ap.mat.color.set(t.color);
+    ap.mat.opacity = t.opacity;
+    ap.mat.size = this.isCompactMobile ? t.size * 1.12 : t.size;
+    ap.mat.blending = t.additive ? THREE.AdditiveBlending : THREE.NormalBlending;
+    ap.mat.needsUpdate = true;
+    ap.vx = t.vx;
+    ap.vy = t.vy;
+    ap.vz = t.vz;
+    ap.sway = t.sway;
+  }
+
+  updateAmbientParticles(dt, elapsed) {
+    const ap = this.ambientParticles;
+    if (!ap) return;
+    const pos = ap.geom.attributes.position.array;
+    const halfX = (BOARD_W + 14) * 0.5;
+    const halfZ = (BOARD_D + 12) * 0.5;
+    const minY = 0.8;
+    const maxY = 16.0;
+    for (let i = 0; i < ap.count; i += 1) {
+      const idx = i * 3;
+      const spd = ap.speeds[i];
+      const ph = ap.phases[i];
+      let x = pos[idx] + (ap.vx * spd + Math.sin(elapsed * 1.1 + ph) * ap.sway) * dt;
+      let y = pos[idx + 1] + (ap.vy * spd + Math.cos(elapsed * 0.9 + ph * 1.3) * 0.12) * dt;
+      let z = pos[idx + 2] + (ap.vz * spd + Math.cos(elapsed * 0.8 + ph) * ap.sway * 0.7) * dt;
+      if (x > halfX) x = -halfX;
+      else if (x < -halfX) x = halfX;
+      if (z > halfZ) z = -halfZ;
+      else if (z < -halfZ) z = halfZ;
+      if (y < minY) y = maxY;
+      else if (y > maxY) y = minY;
+      pos[idx] = x;
+      pos[idx + 1] = y;
+      pos[idx + 2] = z;
+    }
+    ap.geom.attributes.position.needsUpdate = true;
   }
 
   setupLights() {
@@ -2957,6 +3088,12 @@ export class Tabletop3D {
     });
 
     this.updatePreviewOverlays();
+    this.updateAmbientParticles(dt, elapsed);
+    if (this.ukiyoePass && this.controls) {
+      const camDist = this.camera.position.distanceTo(this.controls.target);
+      const focusNorm = (camDist - this.camera.near) / (this.camera.far - this.camera.near);
+      this.ukiyoePass.uniforms.uFocusDepth.value = THREE.MathUtils.clamp(focusNorm, 0.05, 0.85);
+    }
     if (this.composer && this.ukiyoeFilterMode !== 'off') {
       this.composer.render(dt);
     } else {

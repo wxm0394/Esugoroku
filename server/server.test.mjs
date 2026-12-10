@@ -268,7 +268,7 @@ test('E-Sugoroku Cloud Accounts & Saves Backend API', async (t) => {
   });
 
   await t.test('8. compresses large text/CSS assets with gzip', async () => {
-    const cssRes = await fetch(`${srv.baseUrl}/fonts.css`, {
+    const cssRes = await fetch(`${srv.baseUrl}/styles.css`, {
       headers: { 'Accept-Encoding': 'gzip' },
     });
     assert.equal(cssRes.status, 200);
