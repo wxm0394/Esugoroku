@@ -721,7 +721,11 @@ export class Tabletop3D {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.isCompactMobile =
+      typeof window !== 'undefined' &&
+      (window.innerWidth <= 900 || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1));
+    const maxDpr = this.isSoftwareGl ? 1 : (this.isCompactMobile ? 1.5 : 2);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -882,27 +886,173 @@ export class Tabletop3D {
     };
   }
 
+  createWashiBumpTexture() {
+    if (this.washiBumpTex) return this.washiBumpTex;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+    // Deterministic subtle hosho-gami fiber grain
+    let seed = 1853;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 650; i += 1) {
+      const x = rand() * 256;
+      const y = rand() * 256;
+      const len = 8 + rand() * 26;
+      const ang = (rand() - 0.5) * 0.45;
+      const lum = Math.floor(110 + rand() * 44);
+      ctx.strokeStyle = `rgba(${lum},${lum},${lum},0.28)`;
+      ctx.lineWidth = 0.8 + rand() * 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    tex.userData = { shared: true };
+    this.washiBumpTex = tex;
+    return tex;
+  }
+
+  getSharedTileSideMaterial(kind) {
+    if (!this.sharedSideMaterials) {
+      this.sharedSideMaterials = new Map();
+    }
+    const key = kind || 'normal';
+    if (this.sharedSideMaterials.has(key)) {
+      return this.sharedSideMaterials.get(key);
+    }
+    const trimColors = {
+      start: '#bf3426',
+      goal: '#d4a338',
+      jump: '#bf3426',
+      stay: '#8c2016',
+      branch: '#5a3270',
+      good: '#c4962d',
+      evil: '#4a2559',
+      normal: '#4a3523',
+    };
+    const isGold = key === 'goal' || key === 'good';
+    const mat = new THREE.MeshStandardMaterial({
+      color: trimColors[key] || '#4a3523',
+      roughness: isGold ? 0.34 : 0.44,
+      metalness: isGold ? 0.52 : 0.14,
+    });
+    mat.userData = { shared: true };
+    this.sharedSideMaterials.set(key, mat);
+    return mat;
+  }
+
+  getSharedUnitBoxGeometry() {
+    if (!this.sharedUnitBoxGeom) {
+      const geom = new THREE.BoxGeometry(1, 1, 1);
+      geom.userData = { shared: true };
+      this.sharedUnitBoxGeom = geom;
+    }
+    return this.sharedUnitBoxGeom;
+  }
+
+  applyVolumeAtmosphere(boardId) {
+    const presets = {
+      tokaido: {
+        bg: '#14100d',
+        fogDensity: 0.010,
+        hemiSky: '#fff3da',
+        hemiGround: '#2b3a4a',
+        hemiInt: 0.88,
+        keyColor: '#ffecd2',
+        keyInt: 1.68,
+        rimColor: '#8cb8d9',
+        rimInt: 0.55,
+      },
+      yokai: {
+        bg: '#0c1119',
+        fogDensity: 0.0135,
+        hemiSky: '#cfe0ff',
+        hemiGround: '#1a2538',
+        hemiInt: 0.80,
+        keyColor: '#d9e8ff',
+        keyInt: 1.52,
+        rimColor: '#4f96bf',
+        rimInt: 0.72,
+      },
+      kesshu: {
+        bg: '#170f0c',
+        fogDensity: 0.0115,
+        hemiSky: '#ffe3c4',
+        hemiGround: '#361f1a',
+        hemiInt: 0.82,
+        keyColor: '#ffd4a3',
+        keyInt: 1.74,
+        rimColor: '#c96242',
+        rimInt: 0.62,
+      },
+      genji: {
+        bg: '#151018',
+        fogDensity: 0.0108,
+        hemiSky: '#fff4da',
+        hemiGround: '#30223b',
+        hemiInt: 0.88,
+        keyColor: '#ffebc2',
+        keyInt: 1.66,
+        rimColor: '#a687cf',
+        rimInt: 0.58,
+      },
+    };
+    const p = presets[boardId] || presets.tokaido;
+    if (this.scene?.background) this.scene.background.set(p.bg);
+    if (this.scene?.fog) {
+      this.scene.fog.color.set(p.bg);
+      this.scene.fog.density = p.fogDensity;
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.set(p.hemiSky);
+      this.hemiLight.groundColor.set(p.hemiGround);
+      this.hemiLight.intensity = p.hemiInt;
+    }
+    if (this.keyLight) {
+      this.keyLight.color.set(p.keyColor);
+      this.keyLight.intensity = p.keyInt;
+    }
+    if (this.rimLight) {
+      this.rimLight.color.set(p.rimColor);
+      this.rimLight.intensity = p.rimInt;
+    }
+  }
+
   setupLights() {
     const hemi = new THREE.HemisphereLight('#fff2d6', '#2b3a4a', 0.85);
     hemi.position.set(0, 40, 0);
+    this.hemiLight = hemi;
     this.scene.add(hemi);
 
+    const shadowRes = !this.isSoftwareGl && !this.isCompactMobile ? 2048 : 1024;
     const keyLight = new THREE.DirectionalLight('#ffebd0', 1.65);
     keyLight.position.set(16, 36, 22);
     keyLight.castShadow = !this.isSoftwareGl;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.left = -26;
-    keyLight.shadow.camera.right = 26;
-    keyLight.shadow.camera.top = 22;
-    keyLight.shadow.camera.bottom = -22;
-    keyLight.shadow.camera.near = 8;
-    keyLight.shadow.camera.far = 75;
-    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.mapSize.set(shadowRes, shadowRes);
+    keyLight.shadow.camera.left = -24;
+    keyLight.shadow.camera.right = 24;
+    keyLight.shadow.camera.top = 20;
+    keyLight.shadow.camera.bottom = -20;
+    keyLight.shadow.camera.near = 10;
+    keyLight.shadow.camera.far = 72;
+    keyLight.shadow.bias = -0.0004;
     keyLight.shadow.normalBias = 0.02;
+    this.keyLight = keyLight;
     this.scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight('#8cb8d9', 0.55);
     rimLight.position.set(-22, 20, -18);
+    this.rimLight = rimLight;
     this.scene.add(rimLight);
   }
 
@@ -2016,13 +2166,15 @@ export class Tabletop3D {
 
   disposeTree(root) {
     root.traverse(obj => {
-      if (obj.geometry) {
+      if (obj.geometry && !obj.geometry.userData?.shared) {
         obj.geometry.dispose();
       }
       if (obj.material) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
-          if (m.map) m.map.dispose();
+          if (m.userData?.shared) continue;
+          if (m.map && !m.map.userData?.shared) m.map.dispose();
+          if (m.bumpMap && !m.bumpMap.userData?.shared) m.bumpMap.dispose();
           m.dispose();
         }
       }
@@ -2046,7 +2198,10 @@ export class Tabletop3D {
     this.lanternMeshes = [];
     this.lastPreviewKey = '';
 
+    this.applyVolumeAtmosphere(board.id);
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const washiBump = this.createWashiBumpTexture();
+    const unitBoxGeom = this.getSharedUnitBoxGeometry();
 
     // Board Antique Woodblock Broadsheet Surface Plate
     const broadsheetTex = new THREE.CanvasTexture(createBoardBroadsheetCanvas(board));
@@ -2057,7 +2212,9 @@ export class Tabletop3D {
     broadsheetTex.anisotropy = maxAniso;
     const surfaceMat = new THREE.MeshStandardMaterial({
       map: broadsheetTex,
-      roughness: 0.62,
+      bumpMap: washiBump,
+      bumpScale: 0.022,
+      roughness: 0.64,
       metalness: 0.04,
     });
     const surfaceMesh = new THREE.Mesh(new THREE.BoxGeometry(BOARD_W + 1.2, 0.14, BOARD_D + 1.2), surfaceMat);
@@ -2079,22 +2236,7 @@ export class Tabletop3D {
         tileGroup.rotation.y = -THREE.MathUtils.degToRad(node.tilt * 0.55);
       }
 
-      // Frame border color by tile role
-      const trimColors = {
-        start: '#bf3426',
-        goal: '#d4a338',
-        jump: '#bf3426',
-        stay: '#8c2016',
-        branch: '#5a3270',
-        good: '#c4962d',
-        evil: '#4a2559',
-        normal: '#4a3523',
-      };
-      const sideMat = new THREE.MeshStandardMaterial({
-        color: trimColors[node.kind] || '#4a3523',
-        roughness: 0.42,
-        metalness: isGoal || node.kind === 'good' ? 0.48 : 0.15,
-      });
+      const sideMat = this.getSharedTileSideMaterial(node.kind);
 
       const topCanvas = create3DTileCanvas(board, node);
       const topTex = new THREE.CanvasTexture(topCanvas);
@@ -2104,14 +2246,18 @@ export class Tabletop3D {
       topTex.magFilter = THREE.LinearFilter;
       topTex.anisotropy = maxAniso;
 
+      const isGoldTop = isGoal || node.kind === 'good';
       const topMat = new THREE.MeshStandardMaterial({
         map: topTex,
-        roughness: 0.42,
-        metalness: 0.03,
+        bumpMap: washiBump,
+        bumpScale: 0.016,
+        roughness: isGoldTop ? 0.36 : 0.45,
+        metalness: isGoldTop ? 0.18 : 0.03,
       });
 
       const blockMaterials = [sideMat, sideMat, topMat, sideMat, sideMat, sideMat];
-      const blockMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), blockMaterials);
+      const blockMesh = new THREE.Mesh(unitBoxGeom, blockMaterials);
+      blockMesh.scale.set(w, h, d);
       blockMesh.position.y = h * 0.5 + 0.08;
       blockMesh.castShadow = !this.isSoftwareGl;
       blockMesh.receiveShadow = true;

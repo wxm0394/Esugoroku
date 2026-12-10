@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -89,6 +90,7 @@ export function createApp(db, options = {}) {
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.use(compression({ threshold: 1024 }));
   app.use(express.json({ limit: '512kb' }));
 
   // Security headers & CSP
