@@ -69,6 +69,7 @@
           <button type="button" id="btn-gallery" class="action-btn secondary">🖼️ 錦絵図鑑</button>
           <button type="button" id="btn-bgm" class="action-btn secondary bgm-toggle-btn" data-bgm="on" aria-pressed="true" title="三味線・箏の和楽器BGM（雅楽）を効果音とは独立して開閉切替 (Mキー)">🪕 絃楽: 開</button>
           <button type="button" id="btn-audio" class="action-btn secondary sfx-toggle-btn" data-sfx="on" aria-pressed="true" title="骨骰・檜木駒の効果音（SFX）をBGMとは独立して開閉切替">🔊 効果音: 開</button>
+          <button type="button" id="btn-account" class="action-btn secondary" title="账号登录、云存档同步、找回恢复码与 JSON 存档导入导出">☁️ 账号・云存档</button>
           <button type="button" id="btn-lobby" class="action-btn primary">画帖一覧</button>
         </div>
       </header>
@@ -469,6 +470,9 @@
         </div>
       </div>
     </div>
+
+    <!-- Universal Cloud Accounts, Recovery Code & Multi-Slot Saves Modal -->
+    <div id="account-saves-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="账号与云存档"></div>
   </div>
 
   <div id="loading" aria-hidden="true">

@@ -19,6 +19,7 @@ import { invalidateScene } from './board_renderer.js';
 import { audio } from './audio.js';
 import { loadAllPrints, isPrintLoaded } from './prints.js';
 import { Tabletop3D } from './tabletop_3d.js';
+import { initCloudAccountUI } from './cloud.js';
 import { renderNishikieScene, create3DTileCanvas, preloadUkiyoeSheets } from './nishikie_woodblock.js';
 
 const BOARD_STATUS = [
@@ -2856,6 +2857,19 @@ audio.setEnabled(G.audioEnabled);
 audio.setBgmBoard(currentBoard().id);
 audio.setBgmEnabled(G.bgmEnabled);
 setupDOMControls();
+initCloudAccountUI({
+  onProfileApplied(snapshot) {
+    audio.setEnabled(G.audioEnabled);
+    audio.setBgmEnabled(G.bgmEnabled);
+    galleryRendered = false;
+    if (G.showGallery) renderGalleryDOM();
+    if (typeof snapshot.boardIdx === 'number' && snapshot.boardIdx !== G.boardIdx) {
+      window.__ESR__.switchToBoard(snapshot.boardIdx);
+    } else {
+      syncHudDOM();
+    }
+  },
+});
 loadAllPrints();
 preloadUkiyoeSheets(() => {
   G.printsReadyTick = (G.printsReadyTick || 0) + 1;

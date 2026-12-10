@@ -1730,4 +1730,249 @@ body.ready .loading-seal {
   cursor: pointer;
 }
 
+/* === Universal Cloud Accounts, Recovery Code & Saves Modal === */
+.action-btn.cloud-signed-in {
+  border-color: #c89b3c;
+  background: rgba(182, 134, 46, 0.22);
+  color: #f9e6b3;
+}
 
+.cloud-modal-panel {
+  max-width: 680px;
+  width: 94vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cloud-modal-body {
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cloud-alert {
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cloud-alert-error {
+  background: rgba(180, 44, 34, 0.22);
+  border: 1px solid rgba(220, 82, 68, 0.65);
+  color: #ffd7d2;
+}
+
+.cloud-alert-ok {
+  background: rgba(46, 125, 76, 0.22);
+  border: 1px solid rgba(86, 184, 122, 0.6);
+  color: #d6f7e2;
+}
+
+.cloud-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(255, 245, 224, 0.06);
+  border: 1px solid rgba(208, 174, 112, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cloud-card-recovery {
+  border-color: rgba(226, 169, 64, 0.75);
+  background: rgba(216, 155, 60, 0.14);
+}
+
+.cloud-card-merge {
+  border-color: rgba(112, 186, 204, 0.7);
+  background: rgba(79, 163, 184, 0.14);
+}
+
+.cloud-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  color: #f6e7c8;
+}
+
+.cloud-link-btn {
+  background: transparent;
+  border: none;
+  color: #e6c687;
+  text-decoration: underline;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cloud-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #d7cab2;
+}
+
+.cloud-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(12, 9, 7, 0.78);
+  border: 1px solid rgba(226, 169, 64, 0.5);
+}
+
+.cloud-code-row code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 0.14em;
+  color: #ffe3a3;
+  user-select: all;
+}
+
+.cloud-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.cloud-compare-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(14, 10, 8, 0.65);
+  border: 1px solid rgba(255, 236, 200, 0.18);
+  font-size: 12px;
+  color: #efe3cc;
+}
+
+.cloud-compare-box-cloud {
+  border-color: rgba(112, 186, 204, 0.55);
+}
+
+.cloud-compare-title {
+  font-weight: 700;
+  color: #f2c97d;
+  margin-bottom: 4px;
+}
+
+.cloud-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.cloud-tab {
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(208, 174, 112, 0.35);
+  background: rgba(22, 16, 12, 0.85);
+  color: #c9bca5;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cloud-tab.active {
+  border-color: #d9a443;
+  background: rgba(217, 164, 67, 0.22);
+  color: #fff3d6;
+}
+
+.cloud-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cloud-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #d8ccb5;
+}
+
+.cloud-field input {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(208, 174, 112, 0.4);
+  background: rgba(12, 9, 7, 0.82);
+  color: #fbf3e4;
+  font-size: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.cloud-field input:focus {
+  outline: none;
+  border-color: #e6b450;
+}
+
+.cloud-submit-btn {
+  width: 100%;
+  padding: 10px 14px;
+  margin-top: 2px;
+}
+
+.cloud-user-bar,
+.cloud-backup-bar,
+.cloud-slot-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(208, 174, 112, 0.28);
+  background: rgba(20, 15, 11, 0.78);
+}
+
+.cloud-backup-bar {
+  border-top: 1px solid rgba(208, 174, 112, 0.4);
+  background: rgba(255, 245, 224, 0.04);
+}
+
+.cloud-slots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cloud-slot-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #f8ebd0;
+}
+
+.cloud-slot-meta {
+  font-size: 12px;
+  color: #bfb29b;
+  margin-top: 2px;
+}
+
+.cloud-badge {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(79, 163, 184, 0.25);
+  color: #9be0f0;
+  font-weight: 700;
+}
+
+.cloud-btn-row,
+.cloud-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
