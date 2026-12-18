@@ -46,3 +46,5 @@
 | `mobile/assets/fonts/shippori-mincho-b1-600.woff2` | Shippori Mincho B1 (SemiBold, subset) | SIL Open Font License 1.1 (OFL-1.1) |
 | `mobile/assets/fonts/shippori-mincho-b1-800.woff2` | Shippori Mincho B1 (ExtraBold, subset) | SIL Open Font License 1.1 (OFL-1.1) |
 | `mobile/assets/fonts/yuji-syuku-400.woff2` | Yuji Syuku (Regular, subset) | SIL Open Font License 1.1 (OFL-1.1) |
+
+ライセンス全文は [`mobile/assets/fonts/OFL.txt`](mobile/assets/fonts/OFL.txt) に同梱しています。

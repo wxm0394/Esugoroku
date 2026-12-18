@@ -20,6 +20,10 @@ import {
   verifyRecoveryCode,
 } from './auth.mjs';
 
+// SHA-256 hash of the static <script type="importmap"> block in mobile/index.html
+// so CSP can forbid script-src 'unsafe-inline' completely (B-5).
+const IMPORTMAP_CSP_HASH = "'sha256-DN/FI+F4Wa9Z3w4TlmHb0j5o8FbOYtyrIE2JK5aTsPI='";
+
 function createRateLimiter({ windowMs, max, maxBuckets = 10000 }) {
   const buckets = new Map();
   return (req, res, next) => {
@@ -47,6 +51,89 @@ function createRateLimiter({ windowMs, max, maxBuckets = 10000 }) {
   };
 }
 
+/**
+ * Per-account failed-attempt lockout to defend against distributed multi-IP
+ * password/recovery-code brute forcing (N-5).
+ */
+function createAccountLockout({
+  windowMs = 15 * 60 * 1000,
+  maxFailures = 5,
+  lockMs = 15 * 60 * 1000,
+  maxEntries = 10000,
+} = {}) {
+  const records = new Map();
+
+  function prune(now) {
+    if (records.size < maxEntries) return;
+    for (const [key, entry] of records) {
+      if (entry.lockedUntil <= now && entry.resetAt <= now) {
+        records.delete(key);
+      }
+    }
+  }
+
+  return {
+    check(accountKey) {
+      if (!accountKey) return { locked: false, retryAfterSec: 0 };
+      const now = Date.now();
+      const entry = records.get(accountKey);
+      if (!entry) return { locked: false, retryAfterSec: 0 };
+      if (entry.lockedUntil > now) {
+        return {
+          locked: true,
+          retryAfterSec: Math.max(1, Math.ceil((entry.lockedUntil - now) / 1000)),
+        };
+      }
+      if (entry.resetAt <= now) {
+        records.delete(accountKey);
+      }
+      return { locked: false, retryAfterSec: 0 };
+    },
+    recordFailure(accountKey) {
+      if (!accountKey) return;
+      const now = Date.now();
+      prune(now);
+      const entry = records.get(accountKey);
+      if (!entry || entry.resetAt <= now) {
+        records.set(accountKey, {
+          failures: 1,
+          resetAt: now + windowMs,
+          lockedUntil: maxFailures <= 1 ? now + lockMs : 0,
+        });
+        return;
+      }
+      entry.failures += 1;
+      if (entry.failures >= maxFailures) {
+        entry.lockedUntil = now + lockMs;
+      }
+    },
+    reset(accountKey) {
+      if (accountKey) records.delete(accountKey);
+    },
+  };
+}
+
+function resolveTrustProxySetting(options) {
+  if (options.trustProxy !== undefined) return options.trustProxy;
+  const raw = process.env.TRUST_PROXY;
+  if (raw !== undefined && raw !== '') {
+    const lower = String(raw).trim().toLowerCase();
+    if (lower === 'false' || lower === '0' || lower === 'off') return false;
+    if (lower === 'true') return true;
+    const asNum = Number(lower);
+    if (Number.isInteger(asNum) && asNum >= 0) return asNum;
+    return raw;
+  }
+  // Safe default (B-4): trust 1 reverse-proxy hop when bound to loopback
+  // (behind Nginx), and disable trust proxy when directly bound to 0.0.0.0
+  // unless TRUST_PROXY is explicitly configured.
+  const host = (process.env.HOST || '127.0.0.1').trim().toLowerCase();
+  if (host === '127.0.0.1' || host === '::1' || host === 'localhost') {
+    return 1;
+  }
+  return false;
+}
+
 function isRequestHttps(req) {
   const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
     .split(',')[0]
@@ -55,9 +142,18 @@ function isRequestHttps(req) {
   return req.secure || forwardedProto === 'https';
 }
 
-function setSessionCookie(req, res, token) {
-  const isHttps = isRequestHttps(req) || process.env.NODE_ENV === 'production';
+function shouldUseSecureCookie(req) {
+  if (isRequestHttps(req)) return true;
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.ALLOW_INSECURE_HTTP_COOKIES !== 'true'
+  ) {
+    return true;
+  }
+  return false;
+}
 
+function setSessionCookie(req, res, token) {
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
@@ -65,14 +161,13 @@ function setSessionCookie(req, res, token) {
     'Path=/',
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
-  if (isHttps) {
+  if (shouldUseSecureCookie(req)) {
     parts.push('Secure');
   }
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
 function clearSessionCookie(req, res) {
-  const isHttps = isRequestHttps(req) || process.env.NODE_ENV === 'production';
   const parts = [
     `${SESSION_COOKIE_NAME}=`,
     'HttpOnly',
@@ -80,7 +175,7 @@ function clearSessionCookie(req, res) {
     'Path=/',
     'Max-Age=0',
   ];
-  if (isHttps) {
+  if (shouldUseSecureCookie(req)) {
     parts.push('Secure');
   }
   res.setHeader('Set-Cookie', parts.join('; '));
@@ -128,12 +223,24 @@ export function createApp(db, options = {}) {
         max: options.saveRateMax ?? 60,
       });
 
-  app.set('trust proxy', 1);
+  const accountLockout = options.disableAccountLockout
+    ? {
+        check: () => ({ locked: false, retryAfterSec: 0 }),
+        recordFailure: () => {},
+        reset: () => {},
+      }
+    : createAccountLockout({
+        windowMs: options.lockoutWindowMs ?? 15 * 60 * 1000,
+        maxFailures: options.lockoutMaxFailures ?? 5,
+        lockMs: options.lockoutDurationMs ?? 15 * 60 * 1000,
+      });
+
+  app.set('trust proxy', resolveTrustProxySetting(options));
   app.disable('x-powered-by');
   app.use(compression({ threshold: 1024 }));
   app.use(express.json({ limit: '512kb' }));
 
-  // Security headers, HSTS (when HTTPS), & CSP
+  // Security headers, HSTS (when HTTPS), & strict CSP (no script-src 'unsafe-inline')
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -150,9 +257,9 @@ export function createApp(db, options = {}) {
     }
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
-        "script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; " +
-        "media-src 'self' blob:; object-src 'none'; base-uri 'self'"
+      `default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; ` +
+        `script-src 'self' ${IMPORTMAP_CSP_HASH}; font-src 'self' data:; connect-src 'self'; ` +
+        `media-src 'self' blob:; object-src 'none'; base-uri 'self'`
     );
     next();
   });
@@ -205,9 +312,9 @@ export function createApp(db, options = {}) {
       const p = validatePassword(req.body?.password);
       if (!p.ok) return res.status(400).json({ error: p.error });
 
-      const passwordHash = hashPassword(p.password);
+      const passwordHash = await hashPassword(p.password);
       const recoveryCode = generateRecoveryCode();
-      const recoveryCodeHash = hashRecoveryCode(recoveryCode);
+      const recoveryCodeHash = await hashRecoveryCode(recoveryCode);
 
       let user;
       try {
@@ -255,16 +362,28 @@ export function createApp(db, options = {}) {
           .json({ error: 'Username and password are required.' });
       }
 
-      const user = await db.findUserByUsername(username.toLowerCase());
+      const accountKey = username.toLowerCase();
+      const lockState = accountLockout.check(accountKey);
+      if (lockState.locked) {
+        res.setHeader('Retry-After', String(lockState.retryAfterSec));
+        return res.status(429).json({
+          error:
+            'Account temporarily locked due to repeated failed attempts. Please wait and try again.',
+        });
+      }
+
+      const user = await db.findUserByUsername(accountKey);
       const passwordOk = user
-        ? verifyPassword(password, user.passwordHash)
-        : (verifyPassword(password, DUMMY_PASSWORD_HASH), false);
+        ? await verifyPassword(password, user.passwordHash)
+        : (await verifyPassword(password, DUMMY_PASSWORD_HASH), false);
       if (!user || !passwordOk) {
+        accountLockout.recordFailure(accountKey);
         return res
           .status(401)
           .json({ error: 'Invalid username or password.' });
       }
 
+      accountLockout.reset(accountKey);
       const token = generateSessionToken();
       await db.createSession({
         tokenHash: hashSessionToken(token),
@@ -298,19 +417,31 @@ export function createApp(db, options = {}) {
       const p = validatePassword(req.body?.newPassword);
       if (!p.ok) return res.status(400).json({ error: p.error });
 
-      const user = await db.findUserByUsername(username.toLowerCase());
+      const accountKey = username.toLowerCase();
+      const lockState = accountLockout.check(accountKey);
+      if (lockState.locked) {
+        res.setHeader('Retry-After', String(lockState.retryAfterSec));
+        return res.status(429).json({
+          error:
+            'Account temporarily locked due to repeated failed attempts. Please wait and try again.',
+        });
+      }
+
+      const user = await db.findUserByUsername(accountKey);
       const codeOk = user
-        ? verifyRecoveryCode(recoveryCode, user.recoveryCodeHash)
-        : (verifyPassword(recoveryCode, DUMMY_PASSWORD_HASH), false);
+        ? await verifyRecoveryCode(recoveryCode, user.recoveryCodeHash)
+        : (await verifyPassword(recoveryCode, DUMMY_PASSWORD_HASH), false);
       if (!user || !codeOk) {
+        accountLockout.recordFailure(accountKey);
         return res.status(401).json({
           error: 'Invalid username or recovery code.',
         });
       }
 
-      const newPasswordHash = hashPassword(p.password);
+      accountLockout.reset(accountKey);
+      const newPasswordHash = await hashPassword(p.password);
       const nextRecoveryCode = generateRecoveryCode();
-      const nextRecoveryCodeHash = hashRecoveryCode(nextRecoveryCode);
+      const nextRecoveryCodeHash = await hashRecoveryCode(nextRecoveryCode);
 
       await db.updateUserPasswordAndRecovery({
         userId: user.id,

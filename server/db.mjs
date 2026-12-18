@@ -5,6 +5,25 @@ import pg from 'pg';
 
 const { Pool } = pg;
 
+const LOCAL_PG_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/**
+ * Strictly parses a PostgreSQL connection URL and checks whether its hostname
+ * is a loopback host (avoids substring false positives like localhost.example.com
+ * or passwords containing "localhost").
+ */
+export function isLocalPostgresUrl(connectionString) {
+  if (typeof connectionString !== 'string' || !connectionString.trim()) {
+    return false;
+  }
+  try {
+    const parsed = new URL(connectionString.trim());
+    return LOCAL_PG_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Dual-mode storage adapter for E-Sugoroku:
  * - PostgreSQL (DATABASE_URL, e.g. Neon / Supabase) using esugoroku_* tables
@@ -46,9 +65,7 @@ export async function createDatabase(options = {}) {
 }
 
 async function createPostgresDatabase(connectionString) {
-  const isLocalHost =
-    connectionString.includes('localhost') ||
-    connectionString.includes('127.0.0.1');
+  const isLocalHost = isLocalPostgresUrl(connectionString);
   const disableSsl = process.env.PGSSLMODE === 'disable';
   const rejectUnauthorized = process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false';
 
@@ -333,15 +350,29 @@ async function createFileDatabase(filePath) {
     try {
       const raw = fs.readFileSync(filePath, 'utf8');
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        store = {
-          users: Array.isArray(parsed.users) ? parsed.users : [],
-          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-          saves: Array.isArray(parsed.saves) ? parsed.saves : [],
-        };
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Root JSON value must be an object.');
       }
-    } catch {
-      // Start fresh if corrupted
+      store = {
+        users: Array.isArray(parsed.users) ? parsed.users : [],
+        sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+        saves: Array.isArray(parsed.saves) ? parsed.saves : [],
+      };
+    } catch (err) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupPath = `${filePath}.corrupt.${stamp}`;
+      try {
+        fs.renameSync(filePath, backupPath);
+      } catch {
+        // leave original in place if rename fails
+      }
+      const corruptErr = new Error(
+        `Corrupted local JSON database at ${filePath}. Backed up to ${backupPath} and refusing to start to prevent data loss.`
+      );
+      corruptErr.code = 'CORRUPT_DB_FILE';
+      corruptErr.backupPath = backupPath;
+      corruptErr.cause = err;
+      throw corruptErr;
     }
   }
 

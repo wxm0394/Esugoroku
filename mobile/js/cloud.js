@@ -58,6 +58,14 @@ async function apiJson(url, options = {}) {
   return data;
 }
 
+function isInsecureRemoteHttp() {
+  if (typeof window === 'undefined' || !window.location) return false;
+  const proto = window.location.protocol;
+  const host = window.location.hostname;
+  if (proto === 'https:') return false;
+  return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1';
+}
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -213,6 +221,9 @@ export function initCloudAccountUI({ onProfileApplied } = {}) {
 
     let bodyHtml = '';
 
+    if (state.cloudAvailable && isInsecureRemoteHttp()) {
+      bodyHtml += `<div class="cloud-alert cloud-alert-error">🔒 当前为非 HTTPS 连接。云账号登录与跨设备存档需要 HTTPS 才能安全保存会话 Cookie，请通过 HTTPS 访问本站。</div>`;
+    }
     if (state.errorMsg) {
       bodyHtml += `<div class="cloud-alert cloud-alert-error">⚠️ ${escapeHtml(state.errorMsg)}</div>`;
     }
@@ -313,14 +324,14 @@ export function initCloudAccountUI({ onProfileApplied } = {}) {
               : ''
           }
           <label class="cloud-field">
-            <span>${state.authTab === 'reset' ? '新密码（至少 6 位）' : '密码（至少 6 位）'}</span>
-            <input name="password" type="password" required minlength="6" maxlength="128" autocomplete="${state.authTab === 'login' ? 'current-password' : 'new-password'}" />
+            <span>${state.authTab === 'reset' ? '新密码（至少 8 位）' : '密码（至少 8 位）'}</span>
+            <input name="password" type="password" required minlength="8" maxlength="128" autocomplete="${state.authTab === 'login' ? 'current-password' : 'new-password'}" />
           </label>
           ${
             state.authTab === 'register' || state.authTab === 'reset'
               ? `<label class="cloud-field">
                   <span>确认密码</span>
-                  <input name="confirmPassword" type="password" required minlength="6" maxlength="128" autocomplete="new-password" />
+                  <input name="confirmPassword" type="password" required minlength="8" maxlength="128" autocomplete="new-password" />
                 </label>`
               : ''
           }

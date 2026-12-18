@@ -1,7 +1,7 @@
 # 江戸—明治 浮世絵・絵双六 (E-Sugoroku V2.1) — 実測テスト・検証レポート
 
 実行日時: `2026-12-18`  
-対象ブランチ: `main`（ベースコミット `411034c`＋監査対応パッチ）  
+対象ブランチ: `main`（ベースコミット `5f91e1d`＋第2回監査対応パッチ）  
 対象仕様書:
 - [`docs/EDO_MEIJI_ESUGOROKU_GAMEPLAY_REDESIGN.md`](docs/EDO_MEIJI_ESUGOROKU_GAMEPLAY_REDESIGN.md)（江戸—明治期 絵双六玩法再設計仕様書）
 - [`docs/GAME_DESIGN_SPEC_V1.1-V2.0.md`](docs/GAME_DESIGN_SPEC_V1.1-V2.0.md)（V1.1〜V2.0 設計仕様書）
@@ -18,11 +18,11 @@
 | 2. JavaScript / ESM 構文検証 | `node --check`（`mobile/js/*`, `server/*`, `server.js`, `tools/` 全24モジュール） | **PASS** | **24 / 24** |
 | 3. C11 レガシープロトタイプ検証 | `gcc -std=c11 -O2 -Wall -Wextra -Werror` + `test_rules` | **PASS** | **92 / 92** |
 | 4. JS 規則単体・到達性・1,000局シミュレーション | `node tools/test_js_rules.mjs` | **PASS** | **73 / 73** |
-| 5. バックエンド API・認証・セキュリティ検証 | `node --test server/server.test.mjs` | **PASS** | **12 / 12** |
+| 5. バックエンド API・認証・セキュリティ検証 | `node --test server/server.test.mjs` | **PASS** | **16 / 16** |
 | 6. 依存関係脆弱性監査 | `npm audit --audit-level=high` | **PASS** | **0 vulnerabilities** |
 | 7. GitHub Pages 静的バンドル検証 | `npm run build:pages` | **PASS** | **8 / 8 artifacts** |
 | 8. デプロイスクリプト構文検証 | `bash -n deploy-vps.sh` | **PASS** | **0 errors** |
-| **合計（自動検証）** | `python3 tools/verify_all.py` + `npm test` | **ALL PASS** | **233 checks** |
+| **合計（自動検証）** | `python3 tools/verify_all.py` + `npm test` | **ALL PASS** | **237 checks** |
 
 ※ ヘッドレス Chromium E2E スイート（`python3 tools/verify_all.py --browser --port 8090`）は WebGL 描画対応の Chromium 環境で実行し、`--json-out` に記録される実測値を正本とします（本パッチにて `server/app.mjs` の `Cache-Control` 順序および `.js` / `manifest.json` の MIME Type 不整合を修正済み）。
 
