@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -18,14 +21,25 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
+      - name: Install dependencies (scripts disabled)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+          else
+            npm install --ignore-scripts --no-audit --no-fund
+          fi
+
+      - name: Dependency vulnerability audit
+        run: npm audit --audit-level=high
 
       - name: Syntax check
         run: npm run lint
 
-      - name: Run deterministic rules & reachability test suite
+      - name: Run deterministic rules, reachability & backend API test suite
         run: npm test
+
+      - name: Run full verification pipeline (layout, JS syntax, C11, JS rules, API)
+        run: python3 tools/verify_all.py --json-out /tmp/esugoroku-ci-report.json
 
       - name: Verify GitHub Pages static bundle build
         run: npm run build:pages

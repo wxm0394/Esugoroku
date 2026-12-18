@@ -26,10 +26,15 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
+      - name: Install dependencies (scripts disabled)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+          else
+            npm install --ignore-scripts --no-audit --no-fund
+          fi
 
-      - name: Run rules tests before deploy
+      - name: Run rules & API tests before deploy
         run: npm test
 
       - name: Build static bundle

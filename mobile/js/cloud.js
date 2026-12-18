@@ -22,8 +22,20 @@ const SLOTS = [
   { id: 'slot3', label: '手动存档槽 03' },
 ];
 
+function resolveApiUrl(apiPath) {
+  const rel = String(apiPath || '').replace(/^\/+/, '');
+  if (typeof window !== 'undefined' && window.location) {
+    try {
+      return new URL(rel, window.location.href).toString();
+    } catch {
+      // fall back
+    }
+  }
+  return '/' + rel;
+}
+
 async function apiJson(url, options = {}) {
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
@@ -195,9 +207,9 @@ export function initCloudAccountUI({ onProfileApplied } = {}) {
 
   function renderModal() {
     const localSnap = getProfileSnapshot();
-    const localCards = localSnap.collection?.length || 13;
-    const localMatches = localSnap.records?.totalMatches || 0;
-    const localWins = localSnap.records?.wins || 0;
+    const localCards = Number(localSnap.collection?.length) || 13;
+    const localMatches = Number(localSnap.records?.totalMatches) || 0;
+    const localWins = Number(localSnap.records?.wins) || 0;
 
     let bodyHtml = '';
 
@@ -238,7 +250,7 @@ export function initCloudAccountUI({ onProfileApplied } = {}) {
               </div>
               <div class="cloud-compare-box cloud-compare-box-cloud">
                 <div class="cloud-compare-title">云端存档 (${escapeHtml(ct.slot)})</div>
-                <div>锦绘 ${ct.unlockedCards}/36 枚 · 对局 ${ct.totalMatches} 场（胜 ${ct.wins}）</div>
+                <div>锦绘 ${Number(ct.unlockedCards) || 0}/36 枚 · 对局 ${Number(ct.totalMatches) || 0} 场（胜 ${Number(ct.wins) || 0}）</div>
               </div>
             </div>
             <div class="cloud-btn-row">
@@ -263,7 +275,7 @@ export function initCloudAccountUI({ onProfileApplied } = {}) {
         bodyHtml += `
           <div class="cloud-card cloud-card-merge">
             <div class="cloud-card-head"><strong>☁️ 发现云端存档</strong></div>
-            <p class="cloud-help">云端已有进度（锦绘 ${ct.unlockedCards}/36 枚 · 对局 ${ct.totalMatches} 场 · ${escapeHtml(BOARD_NAMES[ct.boardIdx] || BOARD_NAMES[0])}）。是否立即读取？</p>
+            <p class="cloud-help">云端已有进度（锦绘 ${Number(ct.unlockedCards) || 0}/36 枚 · 对局 ${Number(ct.totalMatches) || 0} 场 · ${escapeHtml(BOARD_NAMES[ct.boardIdx] || BOARD_NAMES[0])}）。是否立即读取？</p>
             <div class="cloud-btn-row">
               <button type="button" class="action-btn primary" data-action="merge-load" data-slot="${escapeHtml(ct.slot)}" ${state.busy ? 'disabled' : ''}>立即读取云存档</button>
               <button type="button" class="action-btn secondary" data-action="merge-dismiss" ${state.busy ? 'disabled' : ''}>稍后</button>
@@ -332,7 +344,7 @@ export function initCloudAccountUI({ onProfileApplied } = {}) {
       const slotsHtml = SLOTS.map((slotDef) => {
         const existing = state.saves.find((s) => s.slot === slotDef.id);
         const meta = existing
-          ? `${escapeHtml(BOARD_NAMES[existing.boardIdx] || BOARD_NAMES[0])} · 锦绘 ${existing.unlockedCards}/36 · 对局 ${existing.totalMatches}（胜 ${existing.wins}）· ${escapeHtml(formatDate(existing.updatedAt))}`
+          ? `${escapeHtml(BOARD_NAMES[existing.boardIdx] || BOARD_NAMES[0])} · 锦绘 ${Number(existing.unlockedCards) || 0}/36 · 对局 ${Number(existing.totalMatches) || 0}（胜 ${Number(existing.wins) || 0}）· ${escapeHtml(formatDate(existing.updatedAt))}`
           : '空存档槽';
         return `
           <div class="cloud-slot-card">

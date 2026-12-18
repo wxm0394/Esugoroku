@@ -8,18 +8,40 @@ const { Pool } = pg;
 /**
  * Dual-mode storage adapter for E-Sugoroku:
  * - PostgreSQL (DATABASE_URL, e.g. Neon / Supabase) using esugoroku_* tables
- *   (safe to share the same PostgreSQL instance with CyberSim)
- * - Local JSON file (or ':memory:' for tests) as zero-config fallback
+ *   (safe to share the same PostgreSQL instance with CyberSim when isolated
+ *   with a dedicated least-privilege DB role)
+ * - Local JSON file (or ':memory:' for tests) for development/single-process use
  */
 export async function createDatabase(options = {}) {
   const databaseUrl = options.databaseUrl ?? process.env.DATABASE_URL;
   if (databaseUrl && databaseUrl.trim().length > 0) {
     return createPostgresDatabase(databaseUrl.trim());
   }
+
   const filePath =
     options.filePath ??
     process.env.DATA_FILE ??
     path.resolve(process.cwd(), 'data', 'esugoroku-db.json');
+
+  const isMemory = filePath === ':memory:';
+  const isProd = (options.nodeEnv ?? process.env.NODE_ENV) === 'production';
+  const allowFileInProd =
+    options.allowFileInProduction ??
+    process.env.ALLOW_FILE_DB_IN_PRODUCTION === 'true';
+
+  if (isProd && !isMemory) {
+    if (!allowFileInProd) {
+      throw new Error(
+        'DATABASE_URL is required in production. Refusing to fall back to local JSON file storage. ' +
+          'Configure PostgreSQL via DATABASE_URL, or set ALLOW_FILE_DB_IN_PRODUCTION=true for single-instance testing.'
+      );
+    }
+    console.warn(
+      `[E-Sugoroku][WARN] Running in production with local JSON file fallback (${filePath}). ` +
+        'Single-process only; ensure regular backups and configure DATABASE_URL for multi-worker deployments.'
+    );
+  }
+
   return createFileDatabase(filePath);
 }
 
@@ -28,10 +50,11 @@ async function createPostgresDatabase(connectionString) {
     connectionString.includes('localhost') ||
     connectionString.includes('127.0.0.1');
   const disableSsl = process.env.PGSSLMODE === 'disable';
+  const rejectUnauthorized = process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false';
 
   const pool = new Pool({
     connectionString,
-    ssl: isLocalHost || disableSsl ? false : { rejectUnauthorized: false },
+    ssl: isLocalHost || disableSsl ? false : { rejectUnauthorized },
     max: 10,
     idleTimeoutMillis: 30_000,
   });
@@ -67,6 +90,11 @@ async function createPostgresDatabase(connectionString) {
   `);
 
   await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_esugoroku_sessions_expires_at
+      ON esugoroku_sessions(expires_at);
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS esugoroku_saves (
       user_id TEXT NOT NULL REFERENCES esugoroku_users(id) ON DELETE CASCADE,
       slot TEXT NOT NULL,
@@ -80,6 +108,18 @@ async function createPostgresDatabase(connectionString) {
       PRIMARY KEY (user_id, slot)
     );
   `);
+
+  let lastPruneAt = 0;
+  async function maybePruneExpiredSessions() {
+    const now = Date.now();
+    if (now - lastPruneAt < 60 * 60 * 1000) return; // at most once per hour
+    lastPruneAt = now;
+    try {
+      await pool.query(`DELETE FROM esugoroku_sessions WHERE expires_at <= NOW()`);
+    } catch {
+      // non-fatal background cleanup
+    }
+  }
 
   return {
     kind: 'postgres',
@@ -142,6 +182,7 @@ async function createPostgresDatabase(connectionString) {
     },
 
     async createSession({ tokenHash, userId, expiresAt }) {
+      await maybePruneExpiredSessions();
       await pool.query(
         `INSERT INTO esugoroku_sessions (token_hash, user_id, expires_at)
          VALUES ($1, $2, $3)`,
@@ -304,13 +345,28 @@ async function createFileDatabase(filePath) {
     }
   }
 
+  function pruneExpiredSessionsInMemory() {
+    const now = Date.now();
+    store.sessions = store.sessions.filter(
+      (s) => new Date(s.expiresAt).getTime() > now
+    );
+  }
+
   function persist() {
     if (isMemory) return;
     const dir = path.dirname(filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
     fs.renameSync(tmp, filePath);
+    try {
+      fs.chmodSync(filePath, 0o600);
+    } catch {
+      // ignore on filesystems without POSIX chmod
+    }
   }
 
   return {
@@ -352,6 +408,7 @@ async function createFileDatabase(filePath) {
     },
 
     async createSession({ tokenHash, userId, expiresAt }) {
+      pruneExpiredSessionsInMemory();
       store.sessions.push({
         tokenHash,
         userId,

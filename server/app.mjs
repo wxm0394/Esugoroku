@@ -3,6 +3,7 @@ import compression from 'compression';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DUMMY_PASSWORD_HASH,
   SESSION_COOKIE_NAME,
   SESSION_TTL_MS,
   VALID_SAVE_SLOTS,
@@ -19,17 +20,24 @@ import {
   verifyRecoveryCode,
 } from './auth.mjs';
 
-function createRateLimiter({ windowMs, max }) {
+function createRateLimiter({ windowMs, max, maxBuckets = 10000 }) {
   const buckets = new Map();
   return (req, res, next) => {
     const ip = req.ip || req.socket?.remoteAddress || 'unknown';
     const now = Date.now();
+    if (buckets.size >= maxBuckets) {
+      for (const [key, entry] of buckets) {
+        if (entry.resetAt <= now) buckets.delete(key);
+      }
+    }
     const existing = buckets.get(ip);
     if (!existing || existing.resetAt <= now) {
       buckets.set(ip, { count: 1, resetAt: now + windowMs });
       return next();
     }
     if (existing.count >= max) {
+      const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
       return res.status(429).json({
         error: 'Too many requests. Please wait a few minutes and try again.',
       });
@@ -39,11 +47,16 @@ function createRateLimiter({ windowMs, max }) {
   };
 }
 
+function isRequestHttps(req) {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return req.secure || forwardedProto === 'https';
+}
+
 function setSessionCookie(req, res, token) {
-  const isHttps =
-    req.secure ||
-    req.headers['x-forwarded-proto'] === 'https' ||
-    process.env.NODE_ENV === 'production';
+  const isHttps = isRequestHttps(req) || process.env.NODE_ENV === 'production';
 
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
@@ -59,10 +72,7 @@ function setSessionCookie(req, res, token) {
 }
 
 function clearSessionCookie(req, res) {
-  const isHttps =
-    req.secure ||
-    req.headers['x-forwarded-proto'] === 'https' ||
-    process.env.NODE_ENV === 'production';
+  const isHttps = isRequestHttps(req) || process.env.NODE_ENV === 'production';
   const parts = [
     `${SESSION_COOKIE_NAME}=`,
     'HttpOnly',
@@ -76,6 +86,26 @@ function clearSessionCookie(req, res) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
+function sameOriginGuard(req, res, next) {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return next();
+  }
+  const origin = req.headers.origin;
+  if (!origin) return next();
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  if (!host) return next();
+  try {
+    const parsedOrigin = new URL(origin);
+    const expectedHost = String(host).split(',')[0].trim().toLowerCase();
+    if (parsedOrigin.host.toLowerCase() !== expectedHost) {
+      return res.status(403).json({ error: 'Cross-origin request rejected.' });
+    }
+  } catch {
+    return res.status(403).json({ error: 'Invalid Origin header.' });
+  }
+  return next();
+}
+
 export function createApp(db, options = {}) {
   const app = express();
   const rootDir = options.rootDir ?? process.cwd();
@@ -86,15 +116,25 @@ export function createApp(db, options = {}) {
 
   const authLimiter = options.disableRateLimit
     ? (_req, _res, next) => next()
-    : createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 });
+    : createRateLimiter({
+        windowMs: options.authRateWindowMs ?? 15 * 60 * 1000,
+        max: options.authRateMax ?? 30,
+      });
+
+  const saveLimiter = options.disableRateLimit
+    ? (_req, _res, next) => next()
+    : createRateLimiter({
+        windowMs: options.saveRateWindowMs ?? 60 * 1000,
+        max: options.saveRateMax ?? 60,
+      });
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(compression({ threshold: 1024 }));
   app.use(express.json({ limit: '512kb' }));
 
-  // Security headers & CSP
-  app.use((_req, res, next) => {
+  // Security headers, HSTS (when HTTPS), & CSP
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -102,6 +142,12 @@ export function createApp(db, options = {}) {
       'Permissions-Policy',
       'geolocation=(), camera=(), microphone=()'
     );
+    if (isRequestHttps(req)) {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains'
+      );
+    }
     res.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
@@ -110,6 +156,9 @@ export function createApp(db, options = {}) {
     );
     next();
   });
+
+  // Enforce same-origin on mutating API calls
+  app.use('/api', sameOriginGuard);
 
   // Resolve authenticated user from HttpOnly session cookie
   app.use(async (req, _res, next) => {
@@ -207,7 +256,10 @@ export function createApp(db, options = {}) {
       }
 
       const user = await db.findUserByUsername(username.toLowerCase());
-      if (!user || !verifyPassword(password, user.passwordHash)) {
+      const passwordOk = user
+        ? verifyPassword(password, user.passwordHash)
+        : (verifyPassword(password, DUMMY_PASSWORD_HASH), false);
+      if (!user || !passwordOk) {
         return res
           .status(401)
           .json({ error: 'Invalid username or password.' });
@@ -247,7 +299,10 @@ export function createApp(db, options = {}) {
       if (!p.ok) return res.status(400).json({ error: p.error });
 
       const user = await db.findUserByUsername(username.toLowerCase());
-      if (!user || !verifyRecoveryCode(recoveryCode, user.recoveryCodeHash)) {
+      const codeOk = user
+        ? verifyRecoveryCode(recoveryCode, user.recoveryCodeHash)
+        : (verifyPassword(recoveryCode, DUMMY_PASSWORD_HASH), false);
+      if (!user || !codeOk) {
         return res.status(401).json({
           error: 'Invalid username or recovery code.',
         });
@@ -303,7 +358,7 @@ export function createApp(db, options = {}) {
   });
 
   // Cloud Save endpoints
-  app.get('/api/saves', requireAuth, async (req, res, next) => {
+  app.get('/api/saves', saveLimiter, requireAuth, async (req, res, next) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
       const saves = await db.listSaves(req.user.id);
@@ -313,7 +368,7 @@ export function createApp(db, options = {}) {
     }
   });
 
-  app.get('/api/saves/:slot', requireAuth, async (req, res, next) => {
+  app.get('/api/saves/:slot', saveLimiter, requireAuth, async (req, res, next) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
       const slot = req.params.slot;
@@ -330,7 +385,7 @@ export function createApp(db, options = {}) {
     }
   });
 
-  app.put('/api/saves/:slot', requireAuth, async (req, res, next) => {
+  app.put('/api/saves/:slot', saveLimiter, requireAuth, async (req, res, next) => {
     try {
       const slot = req.params.slot;
       if (!VALID_SAVE_SLOTS.includes(slot)) {
@@ -362,7 +417,7 @@ export function createApp(db, options = {}) {
     }
   });
 
-  app.delete('/api/saves/:slot', requireAuth, async (req, res, next) => {
+  app.delete('/api/saves/:slot', saveLimiter, requireAuth, async (req, res, next) => {
     try {
       const slot = req.params.slot;
       if (!VALID_SAVE_SLOTS.includes(slot)) {
@@ -385,10 +440,12 @@ export function createApp(db, options = {}) {
   const threeAddonsDir = path.join(threeDir, 'examples', 'jsm');
   if (fs.existsSync(threeBuildDir)) {
     app.get('/vendor/three.module.js', (_req, res) => {
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.sendFile(path.join(threeBuildDir, 'three.module.js'));
     });
     app.get('/vendor/three.core.js', (_req, res) => {
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.sendFile(path.join(threeBuildDir, 'three.core.js'));
     });
@@ -399,6 +456,11 @@ export function createApp(db, options = {}) {
       express.static(threeAddonsDir, {
         maxAge: '365d',
         immutable: true,
+        setHeaders(res, filePath) {
+          if (/\.(m?js)$/i.test(filePath)) {
+            res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+          }
+        },
       })
     );
   }
@@ -411,7 +473,7 @@ export function createApp(db, options = {}) {
     app.use('/public/assets/aistudio', express.static(aistudioDir, assetOpts));
   }
 
-  // Serve ./mobile app assets with smart cache headers
+  // Serve ./mobile app assets with smart cache & standards-compliant MIME headers
   if (fs.existsSync(mobileDir)) {
     app.use(
       express.static(mobileDir, {
@@ -421,7 +483,14 @@ export function createApp(db, options = {}) {
           if (filePath.endsWith('.html')) {
             res.setHeader(
               'Cache-Control',
-              'no-cache, no-store, must-revalidate'
+              'no-store, no-cache, must-revalidate'
+            );
+          } else if (/\.(m?js)$/i.test(filePath)) {
+            res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+          } else if (path.basename(filePath) === 'manifest.json') {
+            res.setHeader(
+              'Content-Type',
+              'application/manifest+json; charset=utf-8'
             );
           } else if (
             /\.(png|jpg|jpeg|webp|svg|woff2?|ttf|otf)$/i.test(filePath)
@@ -436,15 +505,21 @@ export function createApp(db, options = {}) {
     );
 
     app.get('/', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(mobileDir, 'index.html'));
     });
   }
 
   // Global error handler
   app.use((err, _req, res, _next) => {
+    if (err && err.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'Malformed JSON request body.' });
+    }
+    if (err && err.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Request payload too large.' });
+    }
     console.error('[E-Sugoroku Server Error]', err);
-    res.status(500).json({ error: 'Internal server error.' });
+    return res.status(500).json({ error: 'Internal server error.' });
   });
 
   return app;

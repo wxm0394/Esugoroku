@@ -10,7 +10,7 @@
 - **設計仕様書 (V1.1–V2.0)**: [`docs/GAME_DESIGN_SPEC_V1.1-V2.0.md`](docs/GAME_DESIGN_SPEC_V1.1-V2.0.md)
 - **品質監査記録**: [`docs/V1.1-V1.3_ENGINEERING_AUDIT.md`](docs/V1.1-V1.3_ENGINEERING_AUDIT.md)
 - **C11 エンジン (`core/esugoroku.c`)**: 初期 17〜19 格プロトタイプ（Legacy Prototype）として保持
-- 実行環境: Node.js 18+ / モダンブラウザ（Three.js WebGL + Canvas 2D 浮世絵木版摺りシェーダー）
+- 実行環境: Node.js 20+（`package.json` `engines.node >= 20.0.0`、LTS 22 推奨） / モダンブラウザ（Three.js WebGL + Canvas 2D 浮世絵木版摺りシェーダー）
 - 既定ポート: **3000**（または環境変数 `PORT`）
 
 ---
@@ -22,7 +22,7 @@ node server.js
 ```
 
 ブラウザで <http://localhost:3000/> を開きます。  
-`server.js` は `mobile/` を配信し、全レスポンスに `Cache-Control: no-store, no-cache, must-revalidate` を付与します。
+`server.js` は既定で `127.0.0.1:3000` にバインドし、`mobile/`・`/api/*`（雲アカウント／クラウドセーブ）を配信します。`index.html` には `Cache-Control: no-store, no-cache, must-revalidate`、静的アセットには長期キャッシュを付与します。
 
 ---
 
@@ -67,9 +67,16 @@ python3 tools/verify_all.py --browser --port 8090
 # JS 全モジュール構文チェック
 for f in server.js tools/test_js_rules.mjs mobile/js/*.js; do node --check "$f"; done
 
-# JS 規則単体テスト＋到達性検証＋1,000局歴史双六シミュレーション（66 tests）
-node tools/test_js_rules.mjs
+# JS 規則単体テスト＋到達性検証＋1,000局歴史双六シミュレーション（73 tests）＆ API テスト（12 tests）
+npm test
 
-# ヘッドレス Chromium E2E テスト（175 checks）
+# ヘッドレス Chromium E2E テスト（`verify_all.py --browser --json-out` で実測値を自動記録）
 python3 tools/test_browser_e2e.py --port 8090
 ```
+
+---
+
+## ライセンス・素材典拠
+
+- ソースコード: [`LICENSE`](LICENSE)（MIT License）
+- 館蔵史料典拠・AI生成素材・フォントライセンス一覧: [`ASSETS_LICENSE.md`](ASSETS_LICENSE.md)

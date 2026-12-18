@@ -3,10 +3,16 @@ import crypto from 'node:crypto';
 export const SESSION_COOKIE_NAME = 'esugoroku_session';
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const VALID_SAVE_SLOTS = ['autosave', 'slot1', 'slot2', 'slot3'];
+export const MAX_SAVE_STATE_BYTES = 128 * 1024; // 128 KB per save slot
 
 const USERNAME_RE = /^[a-zA-Z0-9_-]{3,24}$/;
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const RECOVERY_CODE_CLEAN_RE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{16}$/;
+const ID_TOKEN_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+// Constant-time dummy hash used when a username is not found during login
+// so response timing does not leak account existence.
+export const DUMMY_PASSWORD_HASH = hashPassword('esugoroku-dummy-timing-guard');
 
 export function validateUsername(raw) {
   if (typeof raw !== 'string') {
@@ -43,14 +49,21 @@ export function hashPassword(password) {
 }
 
 export function verifyPassword(password, storedHash) {
-  if (typeof storedHash !== 'string') return false;
+  if (typeof password !== 'string' || typeof storedHash !== 'string') {
+    return false;
+  }
   const parts = storedHash.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   const [, salt, expectedHex] = parts;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const expected = Buffer.from(expectedHex, 'hex');
-  if (derived.length !== expected.length) return false;
-  return crypto.timingSafeEqual(derived, expected);
+  if (!salt || !/^[0-9a-f]{128}$/i.test(expectedHex)) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
 }
 
 export function generateRecoveryCode() {
@@ -111,18 +124,41 @@ export function parseCookies(cookieHeader) {
   return cookies;
 }
 
+function isBoundedStringArray(arr, maxLen) {
+  if (!Array.isArray(arr) || arr.length > maxLen) return false;
+  return arr.every((item) => typeof item === 'string' && ID_TOKEN_RE.test(item));
+}
+
 export function validateSavePayload(state) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) {
     return { ok: false, error: 'Save state must be a JSON object.' };
   }
+  let serializedBytes = 0;
+  try {
+    serializedBytes = Buffer.byteLength(JSON.stringify(state), 'utf8');
+  } catch {
+    return { ok: false, error: 'Save state could not be serialized.' };
+  }
+  if (serializedBytes > MAX_SAVE_STATE_BYTES) {
+    return {
+      ok: false,
+      error: `Save state exceeds maximum size (${Math.floor(MAX_SAVE_STATE_BYTES / 1024)} KB).`,
+    };
+  }
   if (state.version !== 2 && state.version !== 1) {
     return { ok: false, error: 'Unsupported profile save version (expected v2).' };
   }
-  if (!Array.isArray(state.collection)) {
+  if (!isBoundedStringArray(state.collection, 64)) {
     return { ok: false, error: 'Invalid collection array in save payload.' };
   }
-  if (state.charms !== undefined && !Array.isArray(state.charms)) {
+  if (state.charms !== undefined && !isBoundedStringArray(state.charms, 16)) {
     return { ok: false, error: 'Invalid charms array in save payload.' };
+  }
+  if (
+    state.achievements !== undefined &&
+    !isBoundedStringArray(state.achievements, 64)
+  ) {
+    return { ok: false, error: 'Invalid achievements array in save payload.' };
   }
   const boardIdx =
     typeof state.boardIdx === 'number' && state.boardIdx >= 0 && state.boardIdx <= 3

@@ -1,13 +1,17 @@
 {
   "name": "e-sugoroku",
-  "version": "1.1.0",
+  "version": "2.1.0",
   "private": true,
-  "description": "江戸浮世絵・絵双六 ─ 四巻の浮世絵画帖、三十六枚の錦絵札、三枚の懐中守り札、C11/JS 二重規則エンジンで遊ぶ本格絵双六。",
+  "license": "MIT",
+  "description": "江戸—明治 浮世絵・絵双六 ─ 四巻の歴史絵双六・三十六枚の錦絵札・十二種の懐中守り札・狐拳双六＆旧版戦術モード対応ブラウザ3D双六ゲーム。",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "PORT=3000 HOST=0.0.0.0 node server.js",
     "start": "node server.js",
     "build": "node tools/test_js_rules.mjs",
-    "lint": "node --check server.js && node --check mobile/js/boards.js && node --check mobile/js/core.js && node --check mobile/js/main.js && node --check mobile/js/cloud.js",
+    "lint": "node --check server.js && node --check server/index.mjs && node --check server/app.mjs && node --check server/auth.mjs && node --check server/db.mjs && node --check mobile/js/boards.js && node --check mobile/js/core.js && node --check mobile/js/main.js && node --check mobile/js/cloud.js",
     "test": "node tools/test_js_rules.mjs && node --test server/server.test.mjs",
     "build:pages": "node tools/build_pages.mjs"
   },

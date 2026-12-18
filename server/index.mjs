@@ -2,7 +2,10 @@ import { createDatabase } from './db.mjs';
 import { createApp } from './app.mjs';
 
 const PORT = Number(process.env.PORT || 3000);
-const HOST = process.env.HOST || '0.0.0.0';
+// Default to loopback (127.0.0.1) so production behind Nginx does not expose
+// Node directly on all network interfaces. Set HOST=0.0.0.0 explicitly in
+// container/PaaS environments or via `npm run dev`.
+const HOST = process.env.HOST || '127.0.0.1';
 
 export async function startServer() {
   const db = await createDatabase();

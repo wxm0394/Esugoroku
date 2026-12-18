@@ -70,8 +70,9 @@ E-Sugoroku is a 3D/2D ukiyo-e tabletop game built around four distinct Edo–Mei
 ```text
 python3 tools/verify_all.py --browser --port 8090
 ├── file-layout & independence audit      32 checks
-├── node --check on every JS module       18 checks
-├── C11 legacy prototype verification     static check (or 92 checks when gcc/cc is installed)
-├── node tools/test_js_rules.mjs          66 deterministic unit, reachability & 1,000-match simulation tests
-└── tools/test_browser_e2e.py             175 headless Chromium E2E checks
+├── node --check on every JS/MJS module   24 checks (mobile/js/* + server/* + tools)
+├── C11 legacy prototype verification     92 binary checks when gcc/cc is installed (or static check)
+├── node tools/test_js_rules.mjs          73 deterministic unit, reachability & 1,000-match simulation tests
+├── node --test server/server.test.mjs    12 backend API, auth, save isolation & security hardening tests
+└── tools/test_browser_e2e.py             headless Chromium E2E suite (counts recorded dynamically in JSON report)
 ```

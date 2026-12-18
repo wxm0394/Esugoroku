@@ -125,7 +125,7 @@ def check_layout() -> tuple[bool, str, int]:
 
 
 def check_js_syntax(node: str) -> tuple[bool, str, int]:
-    files = sorted((ROOT / "mobile" / "js").glob("*.js")) + [ROOT / "server.js", ROOT / "tools" / "test_js_rules.mjs"]
+    files = sorted((ROOT / "mobile" / "js").glob("*.js")) + sorted((ROOT / "server").glob("*.mjs")) + [ROOT / "server.js", ROOT / "tools" / "test_js_rules.mjs"]
     failures = []
     for path in files:
         code, output, _ = run_command([node, "--check", str(path)], timeout=30)
@@ -222,7 +222,12 @@ def main() -> int:
     print("=" * 68)
     print(" 江戸浮世絵・絵双六 ─ E-Sugoroku verification")
     print("=" * 68)
+    _, git_sha, _ = run_command(["git", "rev-parse", "--short", "HEAD"], timeout=10)
+    _, git_branch, _ = run_command(["git", "rev-parse", "--abbrev-ref", "HEAD"], timeout=10)
+    git_sha = git_sha.strip() or "unknown"
+    git_branch = git_branch.strip() or "unknown"
     print(f"  date    : {datetime.now(timezone.utc).isoformat(timespec='seconds')}")
+    print(f"  git     : {git_branch} @ {git_sha}")
     print(f"  python  : {platform.python_version()}")
     print(f"  node    : {node or 'MISSING'}")
     print(f"  cc      : {cc or 'NOT_INSTALLED (C11 Legacy Prototype static check)'}")
@@ -329,8 +334,12 @@ def main() -> int:
 
 
 def write_report(path: str, results, checks, elapsed, passed, run, browser_report, skipped):
+    _, git_sha, _ = run_command(["git", "rev-parse", "--short", "HEAD"], timeout=10)
+    _, git_branch, _ = run_command(["git", "rev-parse", "--abbrev-ref", "HEAD"], timeout=10)
     report = {
         "project": "E-Sugoroku",
+        "gitBranch": git_branch.strip() or "unknown",
+        "gitCommit": git_sha.strip() or "unknown",
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "elapsedSeconds": round(elapsed, 3),
         "suites": results,

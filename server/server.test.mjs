@@ -275,3 +275,113 @@ test('E-Sugoroku Cloud Accounts & Saves Backend API', async (t) => {
     assert.equal(cssRes.headers.get('content-encoding'), 'gzip');
   });
 });
+
+test('E-Sugoroku Security Hardening & Production Guards', async (t) => {
+  await t.test('1. refuses local JSON fallback in NODE_ENV=production unless explicitly allowed', async () => {
+    await assert.rejects(
+      () =>
+        createDatabase({
+          databaseUrl: '',
+          filePath: '/tmp/esugoroku-prod-guard-test.json',
+          nodeEnv: 'production',
+          allowFileInProduction: false,
+        }),
+      /DATABASE_URL is required in production/
+    );
+  });
+
+  await t.test('2. enforces same-origin guard, HSTS on HTTPS, malformed JSON 400, and strict save payload checks', async () => {
+    const db = await createDatabase({ databaseUrl: '', filePath: ':memory:' });
+    const app = createApp(db, {
+      authRateMax: 2,
+      authRateWindowMs: 60_000,
+      rootDir: path.resolve(process.cwd()),
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const addr = server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      // Malformed JSON returns 400 instead of 500
+      const badJson = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{invalid-json',
+      });
+      assert.equal(badJson.status, 400);
+
+      // Cross-origin POST is rejected with 403
+      const crossOrigin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil.example.com',
+        },
+        body: JSON.stringify({ username: 'Hokusai', password: 'password123' }),
+      });
+      assert.equal(crossOrigin.status, 403);
+
+      // HTTPS proxy header triggers HSTS and Secure cookie
+      const reg = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-Proto': 'https',
+        },
+        body: JSON.stringify({ username: 'Utamaro', password: 'password123' }),
+      });
+      assert.equal(reg.status, 201);
+      assert.match(reg.headers.get('strict-transport-security') || '', /max-age=31536000/);
+      assert.match(reg.headers.get('set-cookie') || '', /Secure/i);
+      const cookie = extractCookie(reg);
+
+      // Invalid collection elements rejected
+      const badSave = await fetch(`${baseUrl}/api/saves/slot1`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          state: makeValidProfileSave({ collection: ['<script>alert(1)</script>'] }),
+        }),
+      });
+      assert.equal(badSave.status, 400);
+
+      // Auth rate limiter returns 429 after max attempts
+      await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'Utamaro', password: 'wrongpassword' }),
+      });
+      const limited = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'Utamaro', password: 'wrongpassword' }),
+      });
+      assert.equal(limited.status, 429);
+      assert.ok(limited.headers.get('retry-after'));
+
+      // Standards-compliant MIME & Cache-Control headers
+      const jsRes = await fetch(`${baseUrl}/js/main.js`);
+      assert.equal(jsRes.status, 200);
+      assert.match(jsRes.headers.get('content-type') || '', /^text\/javascript/i);
+
+      const manifestRes = await fetch(`${baseUrl}/manifest.json`);
+      assert.equal(manifestRes.status, 200);
+      assert.match(
+        manifestRes.headers.get('content-type') || '',
+        /^application\/manifest\+json/i
+      );
+
+      const idxRes = await fetch(`${baseUrl}/index.html`);
+      assert.equal(idxRes.status, 200);
+      assert.equal(
+        idxRes.headers.get('cache-control'),
+        'no-store, no-cache, must-revalidate'
+      );
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await db.close();
+    }
+  });
+});
