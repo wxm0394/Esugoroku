@@ -1,221 +1,221 @@
-# Esugoroku 游戏设计规格书（V1.1–V2.0）
+# Esugoroku Game Design Specification (V1.1–V2.0)
 
-- 项目：江户浮世绘・絵双六（E-Sugoroku）
-- 文档类型：游戏设计与实现规格（GDD + Technical Contract）
-- 版本范围：V1.1、V1.2、V1.3、V2.0
-- 状态：实施基线（V1.1–V1.3 已在 `mobile/js/core.js`、`mobile/js/boards.js`、`mobile/js/state.js`、`mobile/js/main.js` 落地）
-- 代码基线：main @ ccd9cdc78d1280ac7a1ad5d0462af753b027faf8
-- 建议仓库路径：`docs/GAME_DESIGN_SPEC_V1.1-V2.0.md`
-- 设计目标：保留四卷浮世绘双六的差异，将玩法从“自动掷骰竞速”提升为“随机移动 + 战术抉择 + 对抗 + 收集成长”。
-
----
-
-## 0. 文档目的与结论
-
-本文件定义 Esugoroku 从当前版本演进至 V2.0 的玩法方向、规则边界、状态模型、实现顺序和验收标准。它是后续编码 Agent 的执行依据。若实现需要改变本文件中的规则，必须先更新本文件或建立明确的设计决议，不允许由 Agent 自行补全关键胜负规则。
-
-### 0.1 当前版本判断
-
-当前项目已具备：
-
-- 四套独立的浮世绘主题棋盘与路线结构。
-- 36 张锦绘收藏卡，以及开局被动 Buff 原型。
-- 十二种护符（每局从 12 种中选 3 种）、同格冲突、武具收集與战斗姿态、善恶双路线主动抉择、妖怪跳跃表與四盏青行灯。
-- 骰子动画、棋盘渲染、音效、图鉴、离线运行和浏览器 E2E 测试。
-- JavaScript 权威规则引擎（`mobile/js/core.js`）与旧版 C11 早期原型引擎（`core/esugoroku.c`）。
-
-### 0.2 核心产品定位
-
-Esugoroku 应是一款以日本江户浮世绘与传统絵双六为表现核心的轻策略桌面游戏。
-
-核心体验由四部分组成：
-
-1. **骰子带来不确定性**：骰子决定移动结果，玩家不能控制随机结果。
-2. **玩家管理不确定性**：通过路线、护符、锦绘 Buff 和特殊格选择降低风险或创造机会。
-3. **棋盘主题决定策略**：四卷必须有不同的主要决策，不只是换皮。
-4. **收集提供长期目标**：图鉴、成就、收藏和战绩推动重复游玩，但不得形成付费或纯数值碾压。
-
-### 0.3 设计原则（必须遵守）
-
-- 保留四卷现有视觉、布局、音乐和美术方向；玩法迭代不得以重做视觉系统为前提。
-- 人类玩家与 AI 使用同一骰子规则、同一棋盘规则、同一护符规则。
-- 所有影响胜负的逻辑由纯规则引擎计算，Canvas、DOM 和动画层只负责展示结果。
-- 每卷必须至少存在一个具有实际收益/代价的主动选择。
-- 单局策略应易于理解；不要把絵双六改造成复杂的 TCG 或 RPG。
-- 新机制必须可被自动化测试，必须能解释为何触发、影响谁、持续多久、如何清除。
-- 旧存档中的收藏和设置必须保留；更新不能悄悄清空玩家数据。
-- 所有玩法离线可运行，不增加强制云服务、账号、追踪或在线依赖。
+- Project: Edo Ukiyo-e E-Sugoroku (E-Sugoroku)
+- Document type: Game Design & Implementation Specification (GDD + Technical Contract)
+- Version scope: V1.1, V1.2, V1.3, V2.0
+- Status: Implementation baseline (V1.1–V1.3 implemented in `mobile/js/core.js`, `mobile/js/boards.js`, `mobile/js/state.js`, and `mobile/js/main.js`)
+- Code baseline: `main @ ccd9cdc78d1280ac7a1ad5d0462af753b027faf8`
+- Recommended repo path: `docs/GAME_DESIGN_SPEC_V1.1-V2.0.md`
+- Design goal: Preserve the distinct identity of all four ukiyo-e sugoroku scrolls while elevating gameplay from an "auto-roll race" into "random movement + tactical decisions + confrontation + collection progression."
 
 ---
 
-## 1. 版本路线与范围
+## 0. Document Purpose & Conclusions
 
-| 版本 | 目标 | 主要交付 |
+This specification defines the gameplay direction, rule boundaries, state model, implementation order, and acceptance criteria for evolving Esugoroku to V2.0. It serves as the authoritative execution contract for engineering agents. If an implementation needs to alter any rule defined here, this document must be updated first (or an explicit design decision recorded); agents must not invent win/loss rules ad hoc.
+
+### 0.1 Current Version Assessment
+
+The project currently includes:
+
+- Four independent ukiyo-e themed boards and route topologies.
+- 36 *nishiki-e* collectible cards and an opening passive buff prototype.
+- 12 charms (each player drafts 3 per match), same-square conflicts, armament collection and combat stances, active good/evil route branching, yōkai jump tables, and four Ao-Andon lanterns.
+- Dice animations, board rendering, sound effects, art gallery, offline play, and browser E2E tests.
+- Authoritative JavaScript rules engine (`mobile/js/core.js`) alongside the early legacy C11 prototype (`core/esugoroku.c`).
+
+### 0.2 Core Product Positioning
+
+Esugoroku is a light-strategy tabletop game rooted in Edo-period Japanese ukiyo-e and traditional *e-sugoroku*.
+
+Its core experience rests on four pillars:
+
+1. **Dice create uncertainty**: The die governs movement; players cannot directly control randomness.
+2. **Players manage uncertainty**: Routes, charms, *nishiki-e* buffs, and special-square decisions mitigate risk or create openings.
+3. **Board theme drives strategy**: Each of the four scrolls must present distinct core decisions rather than cosmetic reskins.
+4. **Collection drives long-term goals**: Galleries, achievements, collectibles, and match records motivate replayability without pay-to-win or raw stat domination.
+
+### 0.3 Design Principles (Mandatory)
+
+- Preserve the existing visual style, layout, music, and art direction across all four scrolls; gameplay iteration must not depend on a visual rewrite.
+- Human players and AI share the exact same dice, board, and charm rules.
+- All win/loss-affecting logic is computed in the pure rules engine; Canvas, DOM, and animation layers only present results.
+- Each scroll must offer at least one active choice with real risk/reward trade-offs.
+- Single-match strategy must remain approachable; do not turn *e-sugoroku* into a heavy TCG or RPG.
+- Every new mechanic must be automatically testable and clearly explain why it triggered, whom it affects, how long it lasts, and how it clears.
+- Existing save data (collections and settings) must be preserved; updates must never silently wipe player progress.
+- All gameplay runs offline with no mandatory cloud services, accounts, tracking, or online dependencies.
+
+---
+
+## 1. Version Roadmap & Scope
+
+| Version | Goal | Key Deliverables |
 |---|---|---|
-| V1.1 | 规则与公平性稳定 | 统一随机掷骰、规则归一、纯规则状态、预览一致、回合上限、存档迁移 |
-| V1.2 | 四卷策略深化 | 12 种护符、四卷独有的主动机制、战术选择 UI、AI 能处理新选择 |
-| V1.3 | 收藏与成长 | 36 张锦绘的确定性解锁、成就、战绩、AI 难度、挑战目标 |
-| V2.0 | 完整游戏体验 | 四卷巡览战役、本地双人、存档续局、确定性回放、挑战模式 |
+| V1.1 | Rule & fairness stabilization | Unified fair dice, rule consolidation, pure rule state, preview parity, turn cap, save migration |
+| V1.2 | Four-scroll strategic depth | 12 charms, scroll-unique active mechanics, tactical choice UI, AI support for new choices |
+| V1.3 | Collection & progression | Deterministic unlocks for all 36 *nishiki-e*, achievements, stats, AI difficulty tiers, challenge goals |
+| V2.0 | Complete game experience | Four-scroll grand tour campaign, local 2-player, mid-match save/resume, deterministic replay, challenge mode |
 
-### 1.1 不纳入本路线的工作
+### 1.1 Out of Scope
 
-以下功能不属于 V1.1–V2.0 的交付承诺：
+The following are explicitly excluded from V1.1–V2.0:
 
-- 在线匹配、排行榜服务器、实时网络联机、云存档。
-- 真实货币、内购、抽卡付费、广告、商业化经济系统。
-- 将项目改成即时动作游戏或大型 RPG。
-- 全盘重制 Canvas/Three.js 渲染器、音频引擎或美术资产。
-- 为“看起来更复杂”而添加大量无决策价值的随机事件。
-- 让 AI 通过选择骰子点数、读取隐藏随机结果或获得额外资源取得优势。
-
----
-
-## 2. 全局规则契约（V1.1 必须先完成）
-
-### 2.1 公平掷骰
-
-**规则定义：**
-
-- 所有玩家（人类、AI、本地双人）均使用 1–6 均匀分布的六面骰（采用 32 位无符号整数拒绝采样 `LIMIT = 4294967292`，消除 `2^32 % 6` 模偏差，确保 1–6 每面概率严格等于 `1/6`）。
-- 每次玩家回合只生成一个正式骰子结果；该结果是规则输入。
-- 骰子动画必须表现该结果，但动画碰撞、帧率、窗口大小不能改变规则结果。
-- AI 不得遍历 1–6 后挑选最大价值结果作为自己的骰点。
-- AI 可以分析路线、使用战术、选择护符、决定分支或战斗姿态，但不能控制骰点。
-- 测试环境允许注入可重复的 RNG / seed；正式游戏使用浏览器安全可用的随机源或经过验证的均匀随机实现。
-
-**实现要求：**
-
-- 将骰子生成抽象为统一接口，例如 `rollDie(rng) -> 1..6`。
-- UI 的 `startRoll()` 负责请求结果并启动动画；规则引擎只接收结果，不调用随机函数。
-- AI 与人类调用同一骰子入口。
-- 测试可注入固定序列，确保结果可复现。
-
-**验收：**
-
-- 同一组 seed 与同一组玩家行动，必须生成完全相同的比赛结果。
-- AI 不再存在遍历 1–6 后选出最大价值骰点的逻辑。
-- 人类与 AI 的正式出目生成函数相同。
-- 物理骰动画落定面与规则使用的出目一致。
-
-### 2.2 回合阶段
-
-统一使用以下阶段，不允许 UI 自行跳过规则状态：
-
-1. **PRE_TURN**：检查玩家是否被跳过、护符是否恢复、是否有待处理选择。
-2. **PRE_ROLL_CHOICE**：玩家可使用允许在掷骰前触发的战术或护符。
-3. **ROLLING**：生成正式出目并播放骰子动画。
-4. **RESOLVING**：按规则移动棋子、处理跳跃、目标、资源、冲突。
-5. **PENDING_CHOICE**：若落点产生分支、路线或战斗选择，等待玩家决定。
-6. **TURN_END**：记录历史、切换玩家、更新冷却。
-7. **SETTLEMENT**：胜负或回合上限结算。
-
-每次行动只能有一个确定的规则结果。动画播放期间不能重复提交、不能二次消费护符、不能重复推进状态。
-
-### 2.3 规则处理顺序
-
-每次正常掷骰按以下顺序处理。特殊格可以产生待选择状态，但必须明确暂停点。
-
-1. 校验比赛未结束，当前玩家有效，骰点为 1–6。
-2. 处理当前玩家的跳过回合；被跳过的回合不移动，但必须记录为一次行动。
-3. 更新当前玩家自己的冷却/护符恢复计数。
-4. 处理预先声明的移动 Buff（例如早駕籠、风行符、首回合加成）。
-5. 沿当前有向路线移动，记录本次移动最终停下的接触节点（contact node）。经过但没有停下的节点不触发落点效果。
-6. 若接触节点不是终点，先处理该节点的资源/收集特征（武具、名物、灯笼、怨念等）。每个玩家每个可收集特征按其独立领取规则结算。
-7. 对接触节点执行一次出目查表跳跃；不得无条件无限连锁跳跃。接触节点上的停留/负面效果按节点数据定义执行。
-8. 检查跳跃后的最终位置是否抵达终点、终点是否锁定、是否胜利；东海道同时执行点数一致/超越折返规则。
-9. 在最终位置处理同格遭遇/决斗。
-10. 如有主动选择，进入 PENDING_CHOICE；否则结束本回合。
-11. 记录事件、状态快照和行动历史。
-
-接触节点是本次真正停下并触发规则的节点；跳跃目的节点只改变棋子最终位置，不在同一回合递归触发目的节点的资源、停留或跳跃效果。终点检查和同格冲突仍按跳跃后的最终位置执行。这样可以让“名物/灯笼 + 妖怪跳跃”共存于同一节点，同时避免连续跳跃或重复领取。
-
-### 2.4 同格冲突
-
-- 四卷均保留同格遭遇机制，但冲突效果按卷区分。
-- 起点格和终点格不触发普通同格冲突。
-- 基础卷：被撞玩家后退 2 格。
-- 英勇揃：进入战斗姿态选择，按 V1.2 规则处理。
-- 只有英勇揃允许从对方身上夺取武具。
-- 同格处理必须在事件记录中包含攻击者、被攻击者、前后位置、击退距离、是否夺取资源。
-- 被击退位置不能小于起点；路线复杂化后必须通过路线历史或有向边规则正确回退，不得只用节点 ID 减法代替路径回退。
-
-### 2.5 辻风奇袭统一规则
-
-现有“辻风奇袭”保留为共通战术，但 V1.1 统一双方使用条件，避免 AI 与人类使用策略不对称：
-
-- 只能在自己掷骰前使用。
-- 只有当对手在有效路线进度上领先至少 3 格时才可使用（对于遗留调用，当 options.allowAnyLead !== false 且满足基础条件时兼容）。
-- 将对手向后拉回 2 个路线节点；不可拉回起点之前。
-- 目标处于终点或终点前的安全区域时不可使用。
-- 每位玩家分别计冷却；冷却按该玩家自己的回合计算，不按全局半回合计算。
-- 冷却初始为 4 个自己的有效回合；使用后重新计数。
-- 人类和 AI 使用相同的资格判定函数。
-- 如目标拥有“替身符”等防御效果，先处理防御，再决定奇袭是否成功。
-
-### 2.6 回合上限与超时结算
-
-棋盘数据中的 `maxTurns` 必须成为真实规则，不得只作为未使用的元数据。
-
-- 全局以 **ply** 表示行动次数：任意一方完成一次回合即增加 1。
-- 默认硬上限为 120 ply；四卷可在 100–150 ply 范围内单独调节。
-- 达到上限仍未有人抵达终点时，进入超时结算。
-- 超时判定先比较路线进度，再比较本卷目标资源，仍相同则平局。
-- 不允许因跳过回合或动画卡顿无限延长比赛。
-- 结算中必须显示“正常上り”或“回合上限判定”，不得把超时判定伪装成正常胜利。
-
-### 2.7 预览与实际规则一致
-
-- 预览必须调用与正式回合同一套纯模拟函数。
-- 预览输入包括当前状态、玩家、骰点、待触发 Buff、跳跃倍率和有效路线选择。
-- 预览不得真的消耗护符、增加回合数、修改历史或解锁收藏。
-- 预览输出不仅是最终节点，还应包含路径、跳跃、是否休息、是否触发冲突、是否可能胜利。
-- 如果某个分支/战斗决定尚未作出，预览应明确显示“需要选择”，不可猜测玩家选择。
-
-### 2.8 唯一规则权威与 C11 处理
-
-- 浏览器游戏以 `mobile/js/core.js` 作为运行规则权威。
-- 所有影响胜负的状态必须从 core.js 的纯函数/规则 API 返回。
-- main.js 不得自行改变玩家位置、资源、胜负、灯笼、名物、武具、道德值或冷却。
-- main.js 只处理输入、动画、音画演出、HUD 和事件呈现。
-- `core/esugoroku.c` 暂时保留为旧版独立规则原型，不再宣称与当前浏览器版本功能等价。
-- 更新 README、ARCHITECTURE、TEST_REPORT，明确实际测试对象和版本。
+- Online matchmaking, leaderboard servers, real-time multiplayer networking, or cloud saves.
+- Real-money transactions, IAP, gacha monetization, ads, or commercial economies.
+- Converting the game into a real-time action game or large-scale RPG.
+- Full rewrites of the Canvas/Three.js renderer, audio engine, or art assets.
+- Adding filler random events with no meaningful player decision just to look complex.
+- Allowing the AI to pick die rolls, peek at hidden RNG outcomes, or receive extra resources.
 
 ---
 
-## 3. V1.2：共通战术系统
+## 2. Global Rules Contract (V1.1 Prerequisite)
 
-### 3.1 护符改为真正的构筑选择
+### 2.1 Fair Dice Rolling
 
-护符从 3 种扩展为 12 种。每局每位玩家从可用护符中选择 3 种，不允许默认同时装备所有护符。原有三种保留。
+**Rule definition:**
 
-| 护符 | ID | 类型 | 规则 |
+- All players (human, AI, local 2-player) roll a uniform 1–6 die using 32-bit unsigned integer rejection sampling (`LIMIT = 4294967292`) to eliminate `2^32 % 6` modulo bias so each face has exact probability `1/6`.
+- Each player turn generates exactly one official die result, which serves as the sole rules input.
+- Dice animations must visually display that result; physics collisions, frame rate, or viewport size must never alter the rules result.
+- The AI must never iterate over outcomes 1–6 and cherry-pick the highest-value roll.
+- The AI may evaluate routes, use tactics, pick charms, and choose branches or combat stances, but cannot control die outcomes.
+- Test environments support injectable deterministic RNG / seeds; production uses a browser-safe uniform RNG source.
+
+**Implementation requirements:**
+
+- Abstract die generation behind a unified interface such as `rollDie(rng) -> 1..6`.
+- UI `startRoll()` requests the result and triggers animation; the rules engine only receives the roll value and never invokes RNG directly.
+- AI and human turns call the exact same die entry point.
+- Tests can inject fixed roll sequences for deterministic reproduction.
+
+**Acceptance criteria:**
+
+- Identical seeds and player action sequences produce identical match outcomes.
+- No AI code path enumerates rolls 1–6 to select an optimal die face.
+- Human and AI use the same official die generator.
+- The settled face of the 3D/physics die matches the rules outcome.
+
+### 2.2 Turn Phases
+
+All turns follow a unified phase state machine; the UI must never skip rule states:
+
+1. **PRE_TURN**: Check skip-turn status, charm cooldown recovery, and any pending choices.
+2. **PRE_ROLL_CHOICE**: Player may activate eligible pre-roll tactics or charms.
+3. **ROLLING**: Generate the official die result and play the roll animation.
+4. **RESOLVING**: Move the piece, resolve jumps, goals, resources, and conflicts per rules.
+5. **PENDING_CHOICE**: Pause for player input if the landing square triggers a branch, route, or combat choice.
+6. **TURN_END**: Record history, advance active player, update cooldowns.
+7. **SETTLEMENT**: Resolve victory or turn-cap adjudication.
+
+Each action produces one deterministic rule outcome. While animations play, duplicate submissions, double charm consumption, and duplicate state transitions are forbidden.
+
+### 2.3 Resolution Order
+
+Each normal roll resolves in the following strict order (special squares may pause at explicit decision points):
+
+1. Verify the match is active, the current player is valid, and the die value is 1–6.
+2. Process skip-turn state for the active player; a skipped turn performs no movement but still counts as an action.
+3. Update the active player's cooldowns and charm recovery counters.
+4. Apply pre-declared movement buffs (e.g., *Hayakago*, Wind Charm, first-turn bonus).
+5. Advance along the directed route and record the **contact node** where the piece stops. Nodes passed through without stopping do not trigger landing effects.
+6. If the contact node is not the goal, resolve its resource/collectible features (armaments, specialties, lanterns, grudge marks) using each player's independent claim rules.
+7. Perform at most one die-lookup jump from the contact node; unconditional infinite jump chains are forbidden. Apply any rest/negative effects defined on the contact node.
+8. Check whether the post-jump final position reaches the goal, whether the goal is locked, and whether victory is achieved; Tōkaidō also enforces exact-roll / overshoot-bounce rules.
+9. Resolve same-square encounters/duels at the final position.
+10. If an active decision is required, transition to `PENDING_CHOICE`; otherwise finish the turn.
+11. Record events, state snapshots, and action history.
+
+The contact node is the square where the piece actually lands and triggers rules; a jump destination updates only the final position and does not recursively trigger resources, rests, or secondary jumps in the same turn. Goal checks and same-square conflicts still evaluate at the post-jump final position. This allows "specialty/lantern + yōkai jump" to coexist cleanly on a single node without chained jumps or double claims.
+
+### 2.4 Same-Square Conflict
+
+- All four scrolls retain same-square encounters, with scroll-specific effects.
+- Start and goal squares do not trigger standard same-square conflicts.
+- Standard scrolls: the displaced player is pushed back 2 squares.
+- *Eiyū-zoroi*: enters combat stance selection per V1.2 rules.
+- Only *Eiyū-zoroi* allows stealing armaments from an opponent.
+- Conflict event logs must record attacker, defender, before/after positions, knockback distance, and whether any resource was stolen.
+- Knockback cannot push a piece before the start square; on branching/complex routes, knockback must follow route history or directed edges rather than naive node-ID subtraction.
+
+### 2.5 Unified Tsujikaze Ambush Rules
+
+The shared "Tsujikaze Ambush" tactic is preserved, but V1.1 unifies eligibility so AI and human rules are strictly symmetric:
+
+- Usable only before one's own die roll.
+- Usable only when the opponent leads by at least 3 squares in effective route progress (for legacy callers, compatible when `options.allowAnyLead !== false` and base conditions hold).
+- Pulls the opponent back 2 route nodes, never before the start.
+- Cannot target an opponent on the goal square or in the pre-goal safe zone.
+- Cooldowns are tracked per player in that player's own turns, not global half-turns.
+- Base cooldown is 4 of the player's own active turns, resetting upon use.
+- Human and AI share the exact same eligibility function.
+- If the target holds a defensive effect such as the Decoy Charm, resolve defense before determining ambush success.
+
+### 2.6 Turn Cap & Timeout Settlement
+
+Board `maxTurns` must be enforced as a real rule rather than unused metadata:
+
+- Actions are counted globally in **ply** (each completed turn by any player increments ply by 1).
+- Default hard cap is 120 ply; individual scrolls may tune between 100 and 150 ply.
+- If no player reaches the goal by the cap, enter timeout settlement.
+- Tie-breaking compares route progress first, then scroll objective resources, then declares a draw.
+- Skipped turns or animation stalls must never extend matches indefinitely.
+- Settlement UI must explicitly display "Normal Agari" vs. "Turn-Cap Decision" and never disguise a timeout win as a normal finish.
+
+### 2.7 Preview & Rule Parity
+
+- Move previews must invoke the exact same pure simulation function as live turns.
+- Preview inputs include current state, player, die value, pending buffs, jump multipliers, and active route choice.
+- Previews must never consume charms, increment turn counters, mutate history, or unlock collectibles.
+- Preview output includes not only the final node, but also path, jumps, rest status, conflict triggers, and potential victory.
+- If a branch or combat choice is unresolved, previews must explicitly indicate "Choice required" instead of guessing.
+
+### 2.8 Single Rules Authority & C11 Prototype Status
+
+- `mobile/js/core.js` is the authoritative runtime rules engine for the browser game.
+- All win/loss-affecting state transitions must come from pure functions / rules APIs in `core.js`.
+- `main.js` must never directly mutate player positions, resources, victory state, lanterns, specialties, armaments, karma/balance, or cooldowns.
+- `main.js` handles input, animations, audio/visual presentation, HUD, and event rendering only.
+- `core/esugoroku.c` is retained as a legacy standalone rules prototype and no longer claims feature parity with the current browser version.
+- `README`, `ARCHITECTURE`, and `TEST_REPORT` must accurately reflect the actual test targets and versions.
+
+---
+
+## 3. V1.2: Shared Tactical Systems
+
+### 3.1 Charms as True Loadout Choices
+
+Charms expand from 3 to 12. Before each match, every player drafts 3 charms from the available pool instead of equipping all charms by default. The original 3 charms are retained.
+
+| Charm | ID | Category | Rule |
 |---|---|---|---|
-| 宿场守り | `stay` | 防守 | 取消一次泊/休息造成的跳过回合 |
-| 妖怪封じ | `guard` | 防守 | 取消一次负向跳跃 |
-| 早駕籠 | `dash` | 移动 | 一次移动额外 +1 步 |
-| 重骰符 | `reroll` | 随机管理 | 掷骰后、移动前可重掷一次；新结果必须接受，每局 1 次 |
-| 替身符 | `decoy` | 防守 | 取消一次同格冲突的击退和资源夺取（或奇袭拉回） |
-| 反击符 | `counter` | 反制 | 被同格攻击后，将攻击者向后推 1 格；每次充能触发一次 |
-| 风行符 | `wind` | 移动 | 掷骰前使用，本次移动 +2 步；不能与早駕籠在同一回合叠加 |
-| 净心符 | `purify` | 防守/主动 | 掷骰前可主动清除自身停休或怨念印记；落格时亦可自动取消一次跳过回合或负向跳跃 |
-| 东海道旅券 | `tokaido_pass` | 卷专属 | 仅东海道可装备；开局获得 2 枚旅钱，可用于免除泊或取消一次关所后退 |
-| 青行灯守 | `andon_ward` | 卷专属 | 仅百种怪谈可装备；点亮四处灯笼后，下一次正向怪异跳跃倍率从 2 倍提升到 3 倍，仅一次 |
-| 旗本军配 | `gunbai_seal` | 卷专属 | 仅英勇揃可装备；第一次武具决斗中免疫武具被夺，之后消耗 |
-| 和歌短册 | `waka_slip` | 卷专属 | 仅源氏绘合可装备；在善恶分岔处可先查看两条路线的近期风险摘要或预先指定路线 |
+| Post-Station Ward (宿場守り) | `stay` | Defense | Negates one skip-turn caused by a rest/lodging square |
+| Yōkai Seal (妖怪封じ) | `guard` | Defense | Negates one negative jump |
+| Express Palanquin (早駕籠) | `dash` | Movement | Adds +1 step to one movement |
+| Reroll Talisman (重骰符) | `reroll` | RNG Control | Reroll once after rolling and before moving; new result must be accepted (1 per match) |
+| Decoy Charm (替身符) | `decoy` | Defense | Negates one same-square knockback and resource theft (or ambush pullback) |
+| Counter Charm (反击符) | `counter` | Counter | After being attacked on the same square, pushes the attacker back 1 square (once per charge) |
+| Wind Talisman (风行符) | `wind` | Movement | Use before rolling for +2 steps on that move; cannot stack with `dash` on the same turn |
+| Purify Charm (净心符) | `purify` | Defense/Active | Actively clears own rest or grudge mark before rolling; also auto-cancels one skip-turn or negative jump on landing |
+| Tōkaidō Travel Pass (东海道旅券) | `tokaido_pass` | Scroll-Specific | Tōkaidō only; starts with 2 travel coins to waive rest stops or cancel one checkpoint setback |
+| Ao-Andon Ward (青行灯守) | `andon_ward` | Scroll-Specific | Hyakushu Kaidan only; after lighting all 4 lanterns, boosts the next positive yōkai jump multiplier from 2× to 3× (once) |
+| Hatamoto Gunbai (旗本军配) | `gunbai_seal` | Scroll-Specific | Eiyū-zoroi only; grants immunity to armament theft in the first armament duel, then consumed |
+| Waka Tanzaku (和歌短册) | `waka_slip` | Scroll-Specific | Genji Eawase only; previews near-term risk summaries for both paths at the good/evil fork or pre-selects a route |
 
 ---
 
-## 4. 四卷专属玩法规格（V1.2 核心交付）
+## 4. Scroll-Specific Gameplay Specs (V1.2 Core Deliverables)
 
-- **卷一：东海道（旅程资源与风险管理，25 格 / 终点 #24）**：3 处名物格（`#2 泥鰌鍋`、`#7 稲荷寿司`、`#12 宇治茶`，定义于 `TOKAIDO_GOURMET_BITS`）首次到达赋予名物标记与 1 枚旅钱（上限 3）；`#16 駿河丸子宿` 为 `+2` 顺跳格。落入泊格或关所后退时可支付 1 枚旅钱抵消。
-- **卷二：百种怪谈（灯笼探索与百鬼夜行，25 格 / 终点 #24）**：四处青行灯节点（`#4`、`#10`、`#16`、`#22`），双方独立累计灯笼 bitmask（1/2/4/8）。集齐四灯（mask === 15）后获得一次个人“百鬼夜行待用”，在下一次正向妖怪跳跃时将跳跃距离 ×2（装备青行灯守时 ×3），集齐当回合不立即消耗，负向跳跃不消耗。
-- **卷三：英勇揃（三备え、战斗姿态与武具争夺，24 格 / 终点 #23）**：集齐兜、太刀、陣太鼓三种武具才可大上り。同格遭遇支持三种战斗姿态：`assault`（猛攻：击退 3 格并夺取 1 种本方缺少的武具）、`feint`（牵制：击退 1 格并获得一次临时防护）、`defend`（固守：不击退、获得临时防护并保护已有武具）。
-- **卷四：源氏绘合（善恶分岔与风险收益，27 格 / 终点 #26）**：`#15 関屋` 分岔格支持玩家与 AI 主动选择“雅道（`good`，`#16–#20`）”或“修罗道（`evil`，`#21–#25`）”，仅在非交互快速结算（`pauseOnChoice: false` 且未预设 `branchChoice`）时保留骰子奇偶作为兼容回退；`genjiBalance` 与怨念印记由 `core.js` 规则状态维护。
+- **Scroll I — Tōkaidō (Journey Resource & Risk Management, 25 squares / Goal #24)**: Three specialty squares (`#2 Dojō-nabe`, `#7 Inari-zushi`, `#12 Uji Tea`, defined in `TOKAIDO_GOURMET_BITS`) grant a specialty flag and 1 travel coin (cap 3) on first arrival; `#16 Suruga Mariko-juku` is a `+2` forward jump square. Landing on a rest stop or checkpoint setback allows spending 1 travel coin to negate it.
+- **Scroll II — Hyakushu Kaidan (Lantern Exploration & Hyakki Yagyō, 25 squares / Goal #24)**: Four Ao-Andon lantern nodes (`#4`, `#10`, `#16`, `#22`), tracked independently per player via bitmask (`1/2/4/8`). Collecting all four lanterns (`mask === 15`) grants a personal "Hyakki Yagyō Ready" state that doubles the next positive yōkai jump (`×2`, or `×3` with `andon_ward`); it is not consumed on the turn the 4th lantern is lit, nor on negative jumps.
+- **Scroll III — Eiyū-zoroi (Three Armaments, Combat Stances & Seizure, 24 squares / Goal #23)**: Requires collecting Helmet (*Kabuto*), Great Sword (*Tachi*), and War Drum (*Jindaiko*) to achieve Grand Agari. Same-square encounters offer three combat stances: `assault` (knockback 3 + steal 1 missing armament), `feint` (knockback 1 + temporary ward), and `defend` (no knockback + temporary ward protecting owned armaments).
+- **Scroll IV — Genji Eawase (Good/Evil Fork & Risk-Reward, 27 squares / Goal #26)**: At the `#15 Sekiya` fork, both human players and AI actively choose between the "Refined Path" (`good`, `#16–#20`) and the "Asura Path" (`evil`, `#21–#25`); die-parity fallback is kept only for non-interactive fast resolution (`pauseOnChoice: false` with no preset `branchChoice`). `genjiBalance` and grudge marks are maintained in `core.js` rule state.
 
 ---
 
-## 5. V1.3：锦绘收藏、解锁与长期成长
+## 5. V1.3: Nishiki-e Collection, Unlocks & Progression
 
-- 保留 13 张起始收藏卡与旧存档已解锁卡片（`esugoroku.profile.v1` 自动无损迁移至 `esugoroku.profile.v2`）。
-- 切换画帖不再一次性解锁整卷 9 张卡；改为按完成对局、击败普通/困难/大师 AI、完成各卷核心机制目标确定性解锁。
-- 支持四档 AI 难度：`easy`（简单）、`normal`（普通）、`hard`（困难）、`master`（大师：包含 Max 决策节点、Min 对手节点与 1–6 Chance 机会节点的有限深度 Expectiminimax 博弈树搜索），所有难度均使用完全相同的公平 1–6 随机骰子。
+- Retains the 13 starter cards and all previously unlocked cards (`esugoroku.profile.v1` migrates losslessly to `esugoroku.profile.v2`).
+- Switching scrolls no longer unlocks all 9 cards at once; cards unlock deterministically by completing matches, defeating Normal/Hard/Master AI, and completing each scroll's core mechanic objectives.
+- Supports four AI difficulty tiers: `easy`, `normal`, `hard`, and `master` (finite-depth Expectiminimax game-tree search with Max decision nodes, Min opponent nodes, and 1–6 Chance nodes). All difficulty tiers use the exact same fair 1–6 random die.
